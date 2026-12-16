@@ -1,20 +1,20 @@
 # Kleidi v2 Architecture, KMSv2 Compliance Audit & Implementation Plan
 
-> **Status:** 2-Part Delivery Plan — Part 1 (`v1.3.0` hardening, active branch `feat/v1.3.0-hardening`) & Part 2 (`v2.0` architecture)  
-> **Repository Baseline:** Commit `58b279c` (`v1.2.0` + dependency/CVE/QA maintenance)  
+> **Status:** 2-Part Delivery Plan — Part 1 (`v1.3.0` hardening — **Completed** @ tag `v1.3.0` / `f10d7ef`, maintenance branch `release-1.3`) & Part 2 (`v2.0` architecture — **Active** on branch `dev/v2`)  
+> **Repository Baseline:** Audit baseline `58b279c` → Part 1 released at `v1.3.0` (`f10d7ef`; QA evidence in [qa-0682827.md](qa-0682827.md))  
 > **Companion Document:** [# Kleidi Deployment Strategy Analysis.md](%23%20Kleidi%20Deployment%20Strategy%20Analysis.md)
 
 ---
 
 ## 1. Executive Summary & 2-Part Goals
 
-Kleidi v1.x successfully established a Kubernetes KMSv2 provider plugin (`k8s.io/kms`) supporting **SoftHSM / PKCS#11** and **HashiCorp Vault Transit** (`k8s` and mTLS `cert` auth), recently modernized onto **Go `1.27.5`** and **`k8s.io/kms v0.37.4`** with zero Go-module/stdlib CVEs.
+Kleidi v1.x successfully established a Kubernetes KMSv2 provider plugin (`k8s.io/kms`) supporting **SoftHSM / PKCS#11** and **HashiCorp Vault Transit** (`k8s` and mTLS `cert` auth), modernized onto **Go `1.27.5`** and **`k8s.io/kms v0.37.4`** with zero Go-module/stdlib CVEs and hardened in **`v1.3.0`** (concurrent `LatestKeyID` sync, Vault rotation sync, `Decrypt` `KeyID` checks, `gosec` 0 issues, CI workflow, and additive Vault mTLS Static Pod manifest).
 
-However, a deep audit of the codebase against the **Kubernetes KMS v2 specification (KEP-3299 / `k8s.io/kms` `apis/v2`)**, current Kubernetes `v1.29–v1.37` ecosystem expectations, and Kleidi's **standalone Linux host-encryption roadmap** reveals structural, concurrency, protocol-compliance, and operational gaps.
+However, a deep audit of the codebase against the **Kubernetes KMS v2 specification (KEP-3299 / `k8s.io/kms` `apis/v2`)**, current Kubernetes `v1.29–v1.37` ecosystem expectations, and Kleidi's **TPM 2.0 + standalone Linux host-encryption roadmap** reveals remaining structural, lifecycle, and operational gaps.
 
-To deliver immediate stability without delaying architectural work, execution is split into **two parts**:
-1. **Part 1 (`v1.3.0` — Non-Breaking Hardening Release):** Backport drop-in concurrency, KMSv2 spec-compliance, static-analysis, test, and CI fixes onto `feat/v1.3.0-hardening` with zero architecture, config-schema, or wire-format changes, merge to `main`, tag `v1.3.0`, and fork `release-1.3`.
-2. **Part 2 (`v2.0` — Architectural Evolution & Standalone Linux):** Branch `dev/v2` off `v1.3.0` to decouple cryptographic backends (`hvault`, `pkcs11`, `tpm2`) from `k8s.io/kms/pkg/service.GRPCService`, harden minimal containers, ship `.deb`/`.rpm` `systemd` packaging, and deliver TPM 2.0 + standalone Linux support.
+To deliver immediate stability without delaying architectural work, execution was split into **two parts**:
+1. **Part 1 (`v1.3.0` — Completed Non-Breaking Hardening Release):** Backported drop-in concurrency, KMSv2 spec-compliance, static-analysis (`gosec`), unit/race tests, CI, and Vault Static Pod manifest fixes with zero architecture, config-schema, or wire-format changes; released at `v1.3.0` (`f10d7ef`) with maintenance branch `release-1.3`.
+2. **Part 2 (`v2.0` — Architectural Evolution, TPM 2.0 Primary Backend & Standalone Linux):** Active on `dev/v2` to decouple cryptographic backends from `k8s.io/kms/pkg/service.GRPCService`, elevate **TPM 2.0 (`github.com/google/go-tpm`)** to a first-class/primary backend with a rigorous **evaluation of replacing HashiCorp Vault and SoftHSM/PKCS#11** (while keeping both `hvault` and `pkcs11` supported in `v2.0`), harden minimal containers, ship `.deb`/`.rpm` `systemd` packaging, and deliver standalone Linux mode.
 
 ---
 
@@ -158,32 +158,90 @@ This audit evaluates Kleidi against `k8s.io/kms@v0.37.4/apis/v2/api.proto`, `k8s
 
 ---
 
-## 5. Kleidi v2 Target Architecture
+## 5. Evaluating TPM 2.0 as a Replacement for Vault & HSM
+
+### 5.1 Motivation & Strategic Value
+
+Completing [internal/providers/tpm2.go](internal/providers/tpm2.go) creates the opportunity to make **TPM 2.0** Kleidi's primary local hardware-backed provider and evaluate whether it can replace **HashiCorp Vault Transit** and **SoftHSM / PKCS#11** for self-hosted Kubernetes control planes and standalone Linux hosts:
+
+- **Silicon Root of Trust with Zero External Infra:** Every modern server, VM (`vTPM`), and industrial/edge node ships with TPM 2.0 (`/dev/tpmrm0`). Keys are protected by the chip's Storage Root Key (SRK) rather than a software token file (`SoftHSM`) or an external Vault cluster.
+- **No Cold-Boot Circular Dependency:** Local TPM hardware access requires zero network connectivity, zero ServiceAccount `TokenReview`, and zero external PKI/TLS bootstrap before `kube-apiserver` starts.
+- **Pure Go (`CGO_ENABLED=0`) Supply Chain:** Using Apache-2.0 `github.com/google/go-tpm` eliminates `libsofthsm2` / OpenSC C dependencies and CGO container runtime bloat, allowing both `tpm2` and `hvault` to ship in a minimal ~25–35 MB non-root container or a single static Linux binary.
+- **Unified Kubernetes + Standalone Linux Story:** A single host-native TPM 2.0 backend protects Kubernetes `etcd` DEK seeds (KMSv2) and host configuration/application secrets alike.
+
+### 5.2 Backend Comparison (`TPM 2.0` vs. `SoftHSM / PKCS#11` vs. `HashiCorp Vault`)
+
+| Dimension | TPM 2.0 (`tpm2`) | SoftHSM / Hardware PKCS#11 | HashiCorp Vault (`hvault`) |
+| :--- | :--- | :--- | :--- |
+| **Root of Trust** | Silicon SRK + hardware RNG (+ optional PCR policy) | Host filesystem token (SoftHSM) or dedicated HSM card/network appliance | Remote Vault Transit + Vault seal/unseal (Shamir / Auto-Unseal) |
+| **Cold-Boot Independence** | Complete (local `/dev/tpmrm0`) | Complete (local token, requires init) | Requires `cert` auth + network Vault up before boot |
+| **External Infra Dependency** | None | None (SoftHSM) / HSM appliance | Vault cluster + HA storage + TLS/PKI + auth tokens |
+| **Build / Runtime Complexity** | Pure Go (`CGO_ENABLED=0`), tiny binary/container | `CGO_ENABLED=1` + `libsofthsm2` + `opensc` + init step | Pure Go (`CGO_ENABLED=0`) |
+| **Multi-Node HA `etcd` Key Sharing** | **Challenge:** SRK is node-local; requires `TPM2_Duplicate`/`TPM2_Import` KEK ceremony | Shared token backup copy (SoftHSM) or shared network HSM | **Native:** Single logical Transit key shared across all control-plane nodes |
+| **Zero-Downtime Key Rotation** | Supported via versioned TPM-sealed KEK blobs indexed by `KeyID` | Not supported in v1.x (needs v2 multi-label support) | **Native:** Transit `/rotate` + automatic `KeyID` versioning |
+| **Disaster Recovery (Node Loss)** | Requires offline encrypted KEK escrow before node/motherboard failure | Requires SoftHSM token backup or HSM quorum | **Native:** Vault snapshot / Raft backup |
+| **Throughput & Latency** | Moderate (~15–80 ms per hardware TPM call; offset by `KMSv2KDF` and sealed-KEK wrapping) | High (in-process SoftHSM) / High (dedicated HSM) | Network RTT + Vault crypto latency (~1–10 ms LAN) |
+| **Central Policy, Leases & Audit** | Local OS permissions / audit logs (`uid`) | Local OS permissions / HSM logs | **Native:** Vault ACL policies, short-lived tokens, audit devices |
+
+### 5.3 Architectural Requirements to Replace Vault & HSM Safely
+
+Before TPM 2.0 can safely replace Vault or HSM in production clusters, the `v2` implementation must satisfy five engineering requirements:
+
+1. **Multi-Node HA Control-Plane Key Distribution (`TPM2_Duplicate` / `TPM2_Import`):**
+   - Kubernetes HA control planes run 3+ `kube-apiserver` instances against a shared `etcd` cluster. Because each control-plane node has a distinct TPM SRK, a `v1` node-local generated key on Node A cannot decrypt secrets written by Node B.
+   - *Design:* Support two modes:
+     - **Node-local mode** (single-node Kubernetes, edge/K3s/MicroShift, standalone Linux hosts): generate a primary or sealed AES-256 KEK directly inside the local TPM.
+     - **Cluster/HA mode:** Generate an exportable cluster KEK in bootstrap/admin tooling (or designated seed node), wrap it via `TPM2_Duplicate` against each control-plane node's TPM Endorsement Key (EK) / SRK public key, and import it into each node's TPM via `TPM2_Import` + `TPM2_Load`. All control-plane nodes then share identical key material and identical `KeyID`s (`kleidi-kms-plugin_v<N>_<ts>`) while keeping the private key hardware-bound per node.
+2. **Latency & Throughput (`KMSv2KDF` + Sealed AES-GCM KEK):**
+   - Kubernetes KMSv2 with `KMSv2KDF` calls `Encrypt`/`Decrypt` only for DEK-seed rotation and cache-miss recovery, well within physical TPM latency (~15–80 ms).
+   - *Design:* Seal a 256-bit AES-GCM KEK under the TPM SRK (using `TPM2_Unseal` / `TPM2_RSA_Decrypt` / ECDH key unwrapping) so cryptographic operations remain hardware-gated while payload sizes and KMSv2 throughput constraints stay fast and predictable. Benchmark both direct TPM-unseal-per-call and bounded/policy-gated session modes.
+3. **Zero-Downtime Key Rotation & `KeyID` Versioning:**
+   - Maintain a versioned key directory (e.g., `/var/lib/kleidi/tpm2/keys/<key_id>.sealed.json`), where `Status()` advertises the active `KeyID` (`kleidi-kms-plugin_v<N>_<ts>`), `Encrypt()` uses the active version, and `Decrypt()` loads and verifies the historical key matching `req.KeyID`.
+4. **PCR Binding Policy & Kernel/Firmware Upgrade Safety:**
+   - Binding decryption unconditionally to volatile PCRs (e.g., PCR 8/9/10) locks out `etcd` secrets after routine Linux kernel or initrd updates.
+   - *Design:* Default to **SRK + `authValue` (non-PCR-brittle)** persistence, with opt-in PCR binding (e.g., Secure Boot PCR 7 or signed `TPM2_PolicyAuthorize` PCR policies) and documented recovery workflows.
+5. **Disaster Recovery & Hardware Replacement Escrow:**
+   - If a control-plane motherboard/TPM chip fails, secrets in `etcd` become unrecoverable unless key material was escrowed.
+   - *Design:* Build `kleidi tpm escrow-export` / `escrow-recover` (encrypted offline backup using operator passphrase or Shamir recovery key) as a mandatory documented step for HA clusters.
+
+### 5.4 Evaluation & Migration Strategy (`v2.0` Keeps Vault & PKCS#11)
+
+- **Non-Breaking Coexistence in `v2.0`:** Both `hvault` and `pkcs11` remain first-class supported backends behind the unified `core.Provider` interface in `v2.0`. Users requiring centralized audit/policy (Vault) or FIPS 140-3 Level 3 hardware HSMs (`pkcs11`) keep full support.
+- **Explicit Replacement Go/No-Go Gate (End of `v2.0-beta` / Phase 2):**
+  1. Single-node and 3-node simulated HA (`swtpm`) Kubernetes KMSv2 encryption, `KMSv2KDF` round-trips, and KEK rotation pass in automated CI.
+  2. Real-hardware `/dev/tpmrm0` benchmarks quantify `Encrypt`/`Decrypt`/`Status` latency and throughput against Vault and SoftHSM.
+  3. Node replacement + `TPM2_Duplicate`/`TPM2_Import` join + offline escrow recovery drill succeeds with zero data loss.
+  4. OS kernel/package upgrade test confirms PCR policy design does not break decryption on reboot.
+- **Post-Evaluation Decision (`v2.1+`):** Based on the Phase 2 evaluation report, decide whether to recommend TPM 2.0 as Kleidi's default standalone/edge backend, document clear "When to keep Vault vs. switch to TPM 2.0" guidance, and evaluate deprecating SoftHSM/PKCS#11 in a future release.
+
+---
+
+## 6. Kleidi v2 Target Architecture
 
 ```mermaid
 flowchart TB
-    subgraph Consumers["Consumers & Transports"]
-        K8S["kube-apiserver (KMSv2)"] -->|gRPC over Unix Socket 0600/0660| ADAPTER_KMS["KMSv2 gRPC Adapter (k8s.io/kms/pkg/service)"]
-        LINUX["Linux Host Apps / CLI"] -->|Unix Socket / Local CLI| ADAPTER_SA["Standalone Adapter (ADR-1)"]
-        PROM["Prometheus / OTel Collector"] -->|/metrics + W3C Trace| OBS["Observability (Zap + OTel + Metrics)"]
+    subgraph Consumers["Consumers and Transports"]
+        K8S["kube-apiserver (KMSv2)"] -->|"gRPC Unix Socket 0600/0660"| ADAPTER_KMS["KMSv2 gRPC Adapter (k8s.io/kms)"]
+        LINUX["Linux Host Apps / CLI"] -->|"Unix Socket / Local CLI"| ADAPTER_SA["Standalone Adapter (ADR-1)"]
+        PROM["Prometheus / OTel Collector"] -->|"/metrics + W3C Trace"| OBS["Observability (Zap + OTel + Metrics)"]
     end
 
     subgraph Core["Kleidi Core Runtime (internal/core)"]
-        ADAPTER_KMS --> REG["Provider Interface & Lifecycle Manager"]
+        ADAPTER_KMS --> REG["Provider Interface and Lifecycle Manager"]
         ADAPTER_SA --> REG
         OBS -.-> ADAPTER_KMS
         OBS -.-> REG
     end
 
     subgraph Providers["Cryptographic Providers (internal/providers)"]
+        REG --> TPM["TPM 2.0 — Primary Local Backend\n(google/go-tpm, /dev/tpmrm0, HA Duplicate/Import)"]
         REG --> HV["HashiCorp Vault Transit\n(k8s / cert / approle + bg token renewal)"]
         REG --> PK["PKCS#11 / SoftHSMv2\n(eclipse-keypont/crypto11 + multi-key rotation)"]
-        REG --> TPM["TPM 2.0\n(google/go-tpm via /dev/tpmrm0)"]
     end
 
     subgraph Packaging["Deployment Models"]
-        SP["Static Pod (/etc/kubernetes/manifests)\nHardened distroless / ubi9-minimal"]
-        SYS["Native Linux Package (.deb / .rpm)\nsystemd unit + ExecStartPre"]
+        SYS["Native Linux Package (.deb / .rpm)\nsystemd unit + /dev/tpmrm0 (tss group)"]
+        SP["Hardened Containers\nCGO_ENABLED=0 distroless (TPM2 + Vault) / HSM"]
     end
 ```
 
@@ -192,90 +250,97 @@ flowchart TB
 ```text
 cmd/
   kleidi/
-    main.go                  # CLI flags, config validation, mode dispatch, signal/sd_notify lifecycle
+    main.go                  # CLI flags, subcommands (serve / tpm / encrypt / decrypt), sd_notify
 internal/
   config/                    # Unified config structs, path sanitization (G304), validation
   core/                      # Provider interface (Encrypt/Decrypt/Status/Close), KeyID & error types
   observability/             # zap logger, uid middleware, Prometheus metrics, OTel interceptor
   server/
     kmsv2/                   # k8s.io/kms v2 gRPC adapter, socket perms (0600/0660), graceful stop
-    standalone/              # Non-KMSv2 local API / CLI adapter (Phase 3)
+    standalone/              # Non-KMSv2 local API / CLI adapter (Phase 4)
   providers/
+    tpm2/                    # Primary local backend: go-tpm SRK, versioned sealed KEKs, Duplicate/Import, escrow
     hvault/                  # Vault client, auth methods, bg LifetimeWatcher, Transit multi-version cache
     pkcs11/                  # crypto11 context, HSM health probe, multi-label rotation
-    tpm2/                    # go-tpm SRK/sealed key provider (Phase 3)
 deploy/
-  systemd/                   # kleidi.service, init-softhsm.sh, sysusers/tmpfiles configs
-  k8s/                       # Hardened Static Pod manifests (Vault cert-auth, SoftHSM), DaemonSet
+  systemd/                   # kleidi.service (/dev/tpmrm0 / tss access), init-softhsm.sh, sysusers/tmpfiles
+  k8s/                       # Hardened Static Pod manifests (TPM2, Vault cert-auth, SoftHSM), DaemonSet
 ```
 
 ---
 
-## 6. Two-Part Delivery & Release Plan
+## 7. Two-Part Delivery & Release Plan
 
-### Part 1 — `v1.3.0` Hardening & Maintenance Release (Zero Architecture Changes)
+### Part 1 — `v1.3.0` Hardening & Maintenance Release (**Completed** @ `f10d7ef`)
 
-- **Branching & Release Flow:** `feat/v1.3.0-hardening` (off `main` @ `58b279c`) → DCO-signed PR/merge (`git commit -s`) into `main` → annotated tag `v1.3.0` → cut `release-1.3` maintenance branch (per [docs/security.md](docs/security.md#L24-L30)) → publish `v1.3.0` + `latest` OCI images.
+- **Delivered:** `feat/v1.3.0-hardening` merged into `main` (`f10d7ef`), annotated tag `v1.3.0` pushed, maintenance branch `release-1.3` created (per [docs/security.md](docs/security.md#L24-L30)), and `vault-v1.3.0` / `hsm-v1.3.0` / `kleidi-kms-init:hsm-v1.3.0` (+ `*-latest`) images pushed to `ghcr.io`. Full E2E QA and `gosec` verification recorded in [qa-0682827.md](qa-0682827.md).
 
-#### Tier 1 — Drop-In Code Backports (100% Backwards-Compatible)
-1. **Fix `LatestKeyID` data race** ([internal/providers/hvault.go](internal/providers/hvault.go#L137-L250)): protect `s.LatestKeyID` with `sync.RWMutex` or `atomic.Pointer[string]` for concurrent `Status()` and `Encrypt()` calls.
-2. **Prevent `KeyID` skew on Vault rotation** ([internal/providers/hvault.go](internal/providers/hvault.go#L127-L162)): parse `vault:v<N>:` from Vault encrypt responses and refresh `GetTransitKey()` when `<N>` advances ahead of cached `LatestKeyID`.
-3. **Validate `req.KeyID` in Vault `Decrypt()`** ([internal/providers/hvault.go](internal/providers/hvault.go#L164-L174)): reject empty or malformed `req.KeyID` (must match `kleidi-kms-plugin_<ver>_...`), preserving compatibility with all existing v1/v2 `etcd` payloads.
-4. **Fix `RenewOwnToken` payload** ([internal/providers/hvault.go](internal/providers/hvault.go#L337-L350)): send top-level `{"increment": "<ttl>s"}` expected by Vault `auth/token/renew-self` instead of nested `{"data": ...}`.
-5. **Fix `retryVaultOp` cancellation & `err` shadowing** ([internal/providers/hvault.go](internal/providers/hvault.go#L352-L384)): replace `time.Sleep` with `select` on `ctx.Done()` / `time.After`, and rename the inner `Login` `err` so it cannot shadow the outer retry error.
-6. **Nil-safe `createLatestTransitKeyId`** ([internal/providers/hvault.go](internal/providers/hvault.go#L271-L281)): safely stringify `latest_version` and key timestamp without risking `%!s(<nil>)`.
-7. **Hoist `WrapVaultError` regexes** ([internal/providers/hvaulterr.go](internal/providers/hvaulterr.go#L78-L102)): move both `regexp.MustCompile` patterns to package-level variables.
-8. **Resolve `gosec` `G407` & `G304`** ([internal/providers/pkcs11.go](internal/providers/pkcs11.go#L58-L78), [internal/providers/hvault.go](internal/providers/hvault.go#L54-L68)): allocate an explicit `nonce` slice before `s.aead.Seal` (identical `nonce || ciphertext || tag` wire format) and apply `filepath.Clean` + regular-file validation on `configFilePath`.
-9. **Add structured `uid` logging** ([internal/providers/pkcs11.go](internal/providers/pkcs11.go#L57-L103), [internal/providers/hvault.go](internal/providers/hvault.go#L128-L165)): log `zap.String("uid", uid)` consistently across both providers.
+#### Tier 1 — Drop-In Code Backports (Completed)
+1. **Fix `LatestKeyID` data race** ([internal/providers/hvault.go](internal/providers/hvault.go)): protected `s.LatestKeyID` with `keyMu sync.RWMutex` (`getLatestKeyID`/`setLatestKeyID`).
+2. **Prevent `KeyID` skew on Vault rotation** ([internal/providers/hvault.go](internal/providers/hvault.go)): parses `vault:v<N>:` from encrypt responses and refreshes `GetTransitKey()` when `<N>` advances.
+3. **Validate `req.KeyID` in Vault `Decrypt()`** ([internal/providers/hvault.go](internal/providers/hvault.go)): rejects empty or malformed `req.KeyID` (`isValidVaultKeyID`).
+4. **Fix `RenewOwnToken` payload** ([internal/providers/hvault.go](internal/providers/hvault.go)): sends top-level `{"increment": "<ttl>s"}`.
+5. **Fix `retryVaultOp` cancellation & `err` shadowing** ([internal/providers/hvault.go](internal/providers/hvault.go)): uses `ctx.Done()` timer `select` and renames inner `loginErr`.
+6. **Nil-safe `createLatestTransitKeyId`** ([internal/providers/hvault.go](internal/providers/hvault.go)): added `formatVaultValue`/`parseVaultInt`.
+7. **Hoist `WrapVaultError` regexes** ([internal/providers/hvaulterr.go](internal/providers/hvaulterr.go)): hoisted `vaultErrRegex` and `vaultNamespaceRegex` to package-level vars.
+8. **Resolve `gosec` `G407` & `G304`** ([internal/providers/pkcs11.go](internal/providers/pkcs11.go), [internal/providers/hvault.go](internal/providers/hvault.go)): explicit `nonce` slice in `Seal`, `filepath.Clean` + directory check (`#nosec G304`); `gosec@v2.30.0` reports `0` issues.
+9. **Add structured `uid` logging & CLI nil-panic fix** ([internal/providers/pkcs11.go](internal/providers/pkcs11.go), [internal/providers/hvault.go](internal/providers/hvault.go), [internal/utils/validatevar.go](internal/utils/validatevar.go)): `zap.String("uid", uid)` across both providers and nil-safe `url.Parse` error return.
 
-#### Tier 2 — Non-Code, Testing & CI Additions
-1. **Expand unit & concurrency tests:** add unit tests for [internal/utils/validatevar.go](internal/utils/validatevar.go) and [internal/logger/logger.go](internal/logger/logger.go), plus concurrent `-race` tests covering Vault `Status()` + `Encrypt()` + rotation + `RenewOwnToken`.
-2. **Add PR CI workflow:** create `.github/workflows/ci.yml` running `go vet ./...`, `go test -race -cover ./...`, `CGO_ENABLED=1 go build`, `gosec`, and `grype dir:.`.
-3. **Manifest & doc hygiene:** add an additive Vault `cert`-auth Static Pod manifest (leaving existing manifests intact), sync [docs/contributing.md](docs/contributing.md#L158-L169) with actual `zap` flags (`-debugmode`), and optionally relocate planning docs under `docs/planning/` before tagging.
-
-#### Deferred Out of `v1.3.0` (Reserved for Part 2)
-- `core.Provider` abstraction refactor in [internal/utils/startprovider.go](internal/utils/startprovider.go), removing `zap.L().Fatal` and moving Vault `Status()` health/token renewal to background loops, Unix socket `0600` chmod / non-root distroless container base changes, PKCS#11 multi-key rotation, Prometheus/OTel instrumentation, `systemd` packaging, and TPM 2.0.
-
-- **`v1.3.0` Release QA Gate:** `go vet ./...`, `go test -race -cover ./...`, `gosec ./...` (0 findings), `grype dir:.` (0 Go CVEs), production container builds, and end-to-end KMSv2 verification.
+#### Tier 2 — Non-Code, Testing & CI Additions (Completed)
+1. **Expanded unit & race tests:** [internal/logger/logger_test.go](internal/logger/logger_test.go) (`100.0%`), [internal/utils/validatevar_test.go](internal/utils/validatevar_test.go) (`32.8%`), and concurrency/rotation/cancellation tests in [internal/providers/hvault_test.go](internal/providers/hvault_test.go) (`66.9%`).
+2. **PR & push CI workflow:** Added [.github/workflows/ci.yml](.github/workflows/ci.yml) (`go vet`, `gosec@v2.30.0`, `go test -race -v -cover`, CGO build, Grype scans) and `make gosec` in [Makefile](Makefile).
+3. **Manifest & doc sync:** Added [vault-static-pod-kleidi-kms.yaml](configuration/k8s/deploy/vault-static-pod-kleidi-kms.yaml) and updated [README.md](README.md), [docs/contributing.md](docs/contributing.md), [docs/vault.md](docs/vault.md), and [docs/security.md](docs/security.md).
 
 ---
 
-### Part 2 — `v2.0` Architectural Evolution & Standalone Linux Roadmap
+### Part 2 — `v2.0` Architectural Evolution, TPM 2.0 Primary Backend & Standalone Linux
 
-- **Branching & Go Module Strategy:** Branch `dev/v2` off `v1.3.0` and land phased feature branches (`v2/phase-1-core-provider`, `v2/phase-2-systemd-containers`, `v2/phase-3-tpm2-standalone`) while maintaining `release-1.3` for `v1.3.x` CVE patches. Update `go.mod` to `module github.com/beezy-dev/kleidi/v2` (Go Semantic Import Versioning) when tagging `v2.0.0`, then merge `dev/v2` → `main`.
+- **Branching & Go Module Strategy:** Active on `dev/v2` (branched off `v1.3.0` / `f10d7ef`). Land phased feature branches (`v2/phase-1-core-provider`, `v2/phase-2-tpm2-primary`, `v2/phase-3-systemd-containers`, `v2/phase-4-standalone-linux`) while maintaining `release-1.3` for `v1.3.x` CVE patches. Update `go.mod` to `module github.com/beezy-dev/kleidi/v2` when cutting `v2.0.0`, then merge `dev/v2` → `main`.
 
-#### Phase 1 — Core Provider Abstraction & KMSv2 Resilience (`v2.0-alpha`, ~1–2 weeks)
+#### Phase 1 — Core Provider Abstraction & KMSv2 Resilience (`v2.0-alpha`, `v2/phase-1-core-provider`, ~1–2 weeks)
 - Introduce `core.Provider` interface and refactor [internal/utils/startprovider.go](internal/utils/startprovider.go) (single server runner, consistent socket watchdog, active `-debugmode` wiring, explicit `0600`/`0660` socket permissions).
 - Replace `zap.L().Fatal` inside `hvault` with typed errors and degraded `healthz: "nok"` reporting; move token renewal into a background `LifetimeWatcher` loop; make `Status()` lightweight and non-fatal.
 - Enhance `pkcs11` provider: store/close `crypto11.Context`, implement real HSM health checks in `Status()`, support multi-key label rotation (`Encrypt` with active key, `Decrypt` by `req.KeyID`).
 - Add Prometheus `/metrics` and OpenTelemetry gRPC trace propagation (`otelgrpc`).
 - **QA Gate:** Race-stress unit tests, KMSv2 gRPC contract suite, and `kube-apiserver` + `etcd` E2E encryption + key rotation for both Vault and SoftHSM.
 
-#### Phase 2 — Container Hardening, Release CI/CD & `systemd` Foundation (`v2.0-beta`, ~2 weeks)
-- Split container builds: `CGO_ENABLED=0` distroless/`ubi9-micro` non-root image for Vault (`~30 MB`), `ubi9-minimal` non-root image for SoftHSM/HSM.
-- Extend `.github/workflows/`: multi-arch (`amd64`/`arm64`) OCI images, `syft` SPDX SBOM, Cosign signing, and systemd-free K8s KMSv2 E2E job.
-- Add `deploy/systemd/kleidi.service`, `ExecStartPre` SoftHSM initialization script, `sd_notify`, and `.goreleaser.yaml` / `nfpm` config for `.deb`, `.rpm`, and immutable-OS tarballs.
-- **QA Gate:** `grype docker-archive:` reports 0 Critical/High fixed CVEs across all OCI images; `.deb`/`.rpm` install and `systemctl` lifecycle verified in VM/container systemd testbed.
+#### Phase 2 — TPM 2.0 First-Class Provider & Vault/HSM Replacement Evaluation (`v2.0-beta`, `v2/phase-2-tpm2-primary`, ~3–4 weeks — **Elevated**)
+- Implement `internal/providers/tpm2` using Apache-2.0 `github.com/google/go-tpm` (`CGO_ENABLED=0`) against `/dev/tpmrm0` (replacing stubs in [internal/providers/tpm2.go](internal/providers/tpm2.go)):
+  - SRK persistence, hardware-backed sealed AES-GCM KEK management, real `Status()` TPM health/readiness check, and versioned key rotation (`Encrypt` active `KeyID`, `Decrypt` by `req.KeyID`).
+  - Default non-PCR-brittle policy (`SRK + authValue`) with opt-in Secure Boot PCR 7 / `TPM2_PolicyAuthorize` support (ADR-8).
+  - Multi-node HA control-plane tooling (`TPM2_Duplicate` / `TPM2_Import` cluster KEK distribution) and offline encrypted DR escrow export/recover CLI helpers (ADR-7).
+- Build automated `swtpm` + Kubernetes KMSv2 E2E CI suite (single-node + 3-node simulated HA rotation + node-loss recovery test) and execute real-hardware TPM latency/throughput benchmarks vs. Vault and SoftHSM.
+- Produce a **Vault & HSM Replacement Evaluation Report** (Section 5.4 exit gate) documenting migration guides (`Vault`/`SoftHSM` → `TPM 2.0`) and trade-offs.
+- **QA Gate:** All 4 Section 5.4 evaluation criteria pass under `go test -race` + `swtpm` + K8s `etcd`/`kube-apiserver` E2E.
 
-#### Phase 3 — Standalone Linux Mode & TPM 2.0 Provider (`v2.0 GA`, ~4–6 weeks)
-- Implement `internal/providers/tpm2` using `github.com/google/go-tpm` (Apache-2.0) with `/dev/tpmrm0` support and `swtpm` automated tests.
-- Implement the standalone Linux API adapter (per ADR-1 below) and CLI/SDK examples for encrypting host config files.
+#### Phase 3 — `systemd` Foundation, Hardened Containers & Release CI/CD (`v2.0-rc`, `v2/phase-3-systemd-containers`, ~2 weeks)
+- Add `deploy/systemd/kleidi.service` (including `tss` group / `/dev/tpmrm0` access, `sd_notify`), `ExecStartPre` SoftHSM initialization script, and `.goreleaser.yaml` / `nfpm` packaging for `.deb`, `.rpm`, and immutable-OS tarballs.
+- Split & harden OCI images: single `CGO_ENABLED=0` distroless / `ubi9-micro` non-root binary image (~25–35 MB) serving both **TPM 2.0** and **Vault**, plus hardened non-root `ubi9-minimal` image for SoftHSM/PKCS#11.
+- Extend `.github/workflows/`: multi-arch (`amd64`/`arm64`) OCI images, `syft` SPDX SBOM, Cosign signing, `swtpm`/VM `systemd` verification, and K8s KMSv2 E2E jobs.
+- **QA Gate:** `grype docker-archive:` reports 0 Critical/High fixed CVEs across all OCI images; `.deb`/`.rpm` install and `systemctl` lifecycle verified with `swtpm` in a VM testbed.
+
+#### Phase 4 — Standalone Linux Mode & `v2.0 GA` (`v2/phase-4-standalone-linux`, ~2–3 weeks)
+- Implement the standalone Linux API adapter (ADR-1) and CLI subcommands (`kleidi encrypt`/`decrypt`) across `tpm2`, `hvault`, and `pkcs11` backends.
 - Add Vault dynamic TLS client cert reload (`GetClientCertificate`) and optional AppRole auth.
-- **QA Gate:** Automated `swtpm` + `systemd` VM integration tests + full Kubernetes `v1.37+` KMSv2 regression suite.
+- Bump `go.mod` module path to `github.com/beezy-dev/kleidi/v2`, finalize docs/migration guides, and cut `v2.0.0`.
+- **QA Gate:** Full Kubernetes `v1.37+` KMSv2 regression suite + standalone Linux CLI/daemon + TPM 2.0 E2E pass cleanly.
 
-#### Phase 4 — Ecosystem Extensions (`v2.1+`, future)
+#### Phase 5 — Ecosystem Extensions (`v2.1+`, future)
 - Cloud KMS backends (AWS KMS, Azure Key Vault, GCP KMS) and Delinea integration.
 - Helm chart / Kustomize overlays for Static Pod vs. DaemonSet operational profiles.
+- Evaluate SoftHSM/Vault deprecation or default-backend promotion based on Phase 2 evaluation outcomes and community adoption.
 
 ---
 
-## 7. Architectural Decision Records (ADRs) Requiring Maintainer Confirmation
+## 8. Architectural Decision Records (ADRs) Requiring Maintainer Confirmation
 
 | ID | Decision | Options | Recommendation |
 | :--- | :--- | :--- | :--- |
 | **ADR-1** | **Standalone Linux API Surface** | (a) Local gRPC (`kleidi.crypto.v1`) + CLI subcommands; (b) Local HTTP/REST over Unix socket; (c) D-Bus | **(a) Local gRPC + CLI subcommands (`kleidi encrypt`/`decrypt`):** Reuses gRPC stack, supports binary payloads cleanly, and exposes trivial CLI UX for scripts/systemd units. |
-| **ADR-2** | **Vault Container Runtime Base** | (a) `gcr.io/distroless/static-debian12:nonroot` (`CGO_ENABLED=0`); (b) `registry.access.redhat.com/ubi9/ubi-micro`; (c) Keep `centos:stream9` | **(a) Distroless nonroot** (or **(b) `ubi9-micro`** if Red Hat UBI provenance is required): Eliminates 628 CentOS Stream 9 RPM scanner findings and cuts image size by ~85%. |
+| **ADR-2** | **Pure-Go Container Runtime Base (`TPM 2.0` & `Vault`)** | (a) `gcr.io/distroless/static-debian12:nonroot` (`CGO_ENABLED=0`); (b) `registry.access.redhat.com/ubi9/ubi-micro`; (c) Keep `centos:stream9` | **(a) Distroless nonroot** (or **(b) `ubi9-micro`** if Red Hat UBI provenance is required): Serves both **TPM 2.0** and **Vault** in one ~25–35 MB non-root image, eliminating CentOS Stream 9 RPM scanner noise. |
 | **ADR-3** | **Vault Cold-Boot Auth Guidance** | (a) Static Pod + mTLS `cert` auth as default; (b) Keep `k8s` auth DaemonSet as secondary option for managed control planes | **(a) Static Pod / `systemd` + `cert` auth** as primary recommendation for self-hosted control planes; retain `k8s` auth for managed/external control-plane setups. |
 | **ADR-4** | **PKCS#11 Multi-Key Rotation** | (a) Config-driven active + legacy `keyLabels` list (`keyID` = label or `label_version`); (b) Two side-by-side Kleidi sockets in `EncryptionConfiguration` | **(a) Config-driven active + legacy `keyLabels`:** Enables single-instance zero-downtime rotation via `EncryptionConfiguration` automatic reload / KMSv2 `Status.KeyId`. |
-| **ADR-5** | **TPM 2.0 Go Library** | (a) `github.com/google/go-tpm` (Apache-2.0); (b) `github.com/canonical/go-tpm2` (LGPL/MPL) | **(a) `github.com/google/go-tpm`:** Matches repository Apache-2.0 license policy cleanly. |
+| **ADR-5** | **TPM 2.0 Go Library** | (a) `github.com/google/go-tpm` (Apache-2.0); (b) `github.com/canonical/go-tpm2` (LGPL/MPL) | **(a) `github.com/google/go-tpm`:** Matches repository Apache-2.0 license policy cleanly and compiles with `CGO_ENABLED=0`. |
 | **ADR-6** | **Vault `Status()` Probe Strategy** | (a) Background key/token loop + cached status (optional periodic crypto self-test); (b) Live `GetTransitKey` on every `Status()` call | **(a) Background watcher + lightweight `GetTransitKey`:** Satisfies KMSv2 low-load requirement while detecting sealed/unreachable Vault within one poll interval. |
+| **ADR-7** | **TPM 2.0 Multi-Node HA Key Distribution & DR Escrow** | (a) `TPM2_Duplicate`/`TPM2_Import` shared cluster KEK + encrypted offline escrow; (b) Single-node/edge TPM only (require Vault for HA); (c) External KMS + local TPM hybrid | **(a) `TPM2_Duplicate`/`TPM2_Import` + offline DR escrow:** Enables TPM 2.0 to replace Vault/HSM even on 3-node HA control planes while protecting against node/hardware loss. |
+| **ADR-8** | **TPM 2.0 PCR Binding Policy** | (a) Default SRK + `authValue` with opt-in Secure Boot PCR 7 / `TPM2_PolicyAuthorize`; (b) Hardcoded full-boot PCR (`0+7+8+9`) binding | **(a) Default SRK + `authValue` (opt-in PCR 7 / `PolicyAuthorize`):** Prevents routine OS kernel/initrd updates from breaking `etcd` secret decryption on reboot. |
