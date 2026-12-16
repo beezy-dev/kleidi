@@ -1,13 +1,14 @@
 # SoftHSM Implementation
 
 ## Deployment
-This implementation includes the initialization of a SoftHSM with a PKCS#11 interface on the control plane.    
+This implementation includes the initialization of a SoftHSM with a PKCS#11 interface on the control plane using `github.com/eclipse-keypont/crypto11` (`v1.6.8`).    
 
 Notes:   
 - At the current stage, only the SoftHSM token (unretrievable) and PKCS#11 libraries are deployed locally to provide:
   - soft dependencies for the API server
   - data persistence for the token
 - The ```pod``` definition should only be used with ```kind``` or similar. For production usage, the ```daemonset``` should be considered.
+- If running `kind` with rootless Podman, ensure the host `fs.inotify.max_user_instances` limit is sufficiently high (for example `512` or higher) so `systemd` inside `kindest/node` can allocate cgroup inotify watches.
 
 This can be achieved using the ```kind``` configuration for development/testing purposes:
 
@@ -45,15 +46,15 @@ nodes:
   image: kindest/node:v1.29.2@sha256:51a1434a5397193442f0be2a297b488b6c919ce8a3931be0ce822606ea5ca245
   extraMounts:
     - containerPath: /etc/kubernetes/encryption-config.yaml
-      hostPath: configuration/k8s/encryption/encryption-config.yaml
+      hostPath: configuration/k8s/encryption/softhsm-encryption-config.yaml
       readOnly: true
       propagation: None 
-    - containerPath: /etc/kubernetes/manifests/kube-kms.yaml
-      hostPath: configuration/k8s/deploy/pod-kleidi-kms.yaml
+    - containerPath: /etc/kubernetes/manifests/kleidi-kms.yaml
+      hostPath: configuration/k8s/deploy/softhsm-pod-kleidi-kms.yaml
       readOnly: true
       propagation: None
-    - containerPath: /opt/softhsm/config.json
-      hostPath: configuration/softhsm/config.json
+    - containerPath: /opt/kleidi/config.json
+      hostPath: configuration/kleidi/softhsm-config.json
       readOnly: true
       propagation: None
   kubeadmConfigPatches:
@@ -70,9 +71,9 @@ nodes:
           mountPath: /etc/kubernetes/encryption-config.yaml
           readOnly: true
           pathType: File
-        - name: softhsm
-          hostPath: /opt/softhsm/config.json
-          mountPath: /opt/softhsm/config.json
+        - name: softhsm-config
+          hostPath: /opt/kleidi/config.json
+          mountPath: /opt/kleidi/config.json
           readOnly: false
           pathType: File
         - name: kleidi-socket
@@ -82,6 +83,7 @@ nodes:
         extraArgs:
           v: "5"
       controllerManager:
+        extraArgs:
           v: "5"
 - role: worker
   image: kindest/node:v1.29.2@sha256:51a1434a5397193442f0be2a297b488b6c919ce8a3931be0ce822606ea5ca245
@@ -116,9 +118,9 @@ spec:
 
       mkdir -p /var/lib/softhsm/tokens
       
-      TOKEN_LABEL=$(jq -r '.tokenLabel' /opt/softhsm/config.json)
-      PIN=$(jq -r '.pin' /opt/softhsm/config.json)
-      MODULE_PATH=$(jq -r '.path' /opt/softhsm/config.json)
+      TOKEN_LABEL=$(jq -r '.tokenLabel' /opt/kleidi/config.json)
+      PIN=$(jq -r '.pin' /opt/kleidi/config.json)
+      MODULE_PATH=$(jq -r '.path' /opt/kleidi/config.json)
 
       softhsm2-util --init-token --free --label $TOKEN_LABEL --pin $PIN --so-pin $PIN
       pkcs11-tool --module $MODULE_PATH --keygen --key-type aes:32 --pin $PIN --token-label $TOKEN_LABEL --label kleidi-kms-plugin
@@ -129,27 +131,27 @@ spec:
     command:
     - /bin/sh
     - -c
-    image: ghcr.io/beezy-dev/kleidi-kms-init:latest
+    image: ghcr.io/beezy-dev/kleidi-kms-init:hsm-latest
     imagePullPolicy: Always
     name: kleidi-kms-init
     volumeMounts:
     - mountPath: /var/lib/softhsm/tokens
       name: softhsm-tokens
-    - mountPath: /opt/softhsm/config.json
+    - mountPath: /opt/kleidi/config.json
       name: softhsm-config
   containers:
     - name: kleidi-kms-plugin
-      image: ghcr.io/beezy-dev/kleidi-kms-plugin:latest
+      image: ghcr.io/beezy-dev/kleidi-kms-plugin:hsm-latest
       imagePullPolicy: Always
       resources:
-        limites:
+        limits:
           cpu: 300m
           memory: 256Mi
       volumeMounts:
         - name: sock
           mountPath: /tmp/kleidi
-        - name: softhsm-config
-          mountPath: /opt/softhsm/config.json
+        - name: kleidi-config
+          mountPath: /opt/kleidi/config.json
         - name: softhsm-tokens
           mountPath: /var/lib/softhsm/tokens
   volumes:
@@ -157,9 +159,9 @@ spec:
       hostPath:
         path: /tmp/kleidi
         type: DirectoryOrCreate
-    - name: softhsm-config
+    - name: kleidi-config
       hostPath:
-        path: /opt/softhsm/config.json
+        path: /opt/kleidi/config.json
         type: File
     - name: softhsm-tokens
       hostPath:

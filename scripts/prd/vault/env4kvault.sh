@@ -35,7 +35,7 @@ sleep 10
 echo -e "  -> Exporting HashiCorp Vault parameters"
 export VAULT_ADDR=http://127.0.0.1:8200
 export VAULT_TOKEN="kleidi-demo"
-export VAULT_SKIP_VERITY="true"
+export VAULT_SKIP_VERIFY="true"
 
 echo
 echo -e "  -> Enabling HashiCorp Vault transit engine"
@@ -104,7 +104,7 @@ vault write auth/kubernetes/config token_reviewer_jwt="${TOKEN}" kubernetes_host
 
 echo
 echo -e "  -> Create k8s auth role in HashiCorp Vault with kleidi ServiceAccount"
-vault write auth/kubernetes/role/kleidi bound_service_account_names=kleidi-vault-auth bound_service_account_namespaces=kube-system policies=kleidi ttl=24h
+vault write auth/kubernetes/role/kleidi bound_service_account_names=kleidi-vault-auth bound_service_account_namespaces=kube-system policies=kleidi audience=vault ttl=24h
 
 echo
 echo -e "  -> Deploy kleidi static pod with HashiCorp Vault integration"

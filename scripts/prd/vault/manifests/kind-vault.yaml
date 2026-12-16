@@ -39,4 +39,5 @@ nodes:
         extraArgs:
           v: "5"
       controllerManager:
+        extraArgs:
           v: "5"

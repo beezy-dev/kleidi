@@ -1,5 +1,7 @@
 # HashiCorp Vault Implementation
 
+Compatibility: tested with Kubernetes 1.29 through `v1.37.0` and HashiCorp Vault (verified with Vault `2.2.2`).
+
 ## Automated deployment
 
 The folder ```scripts/prd/vault``` includes a script ```env4vault.sh``` leveraging ```Podman``` and ```Kind``` to:
@@ -227,6 +229,7 @@ nodes:
         extraArgs:
           v: "5"
       controllerManager:
+        extraArgs:
           v: "5"
 ```
 
@@ -343,9 +346,9 @@ Expected output:
 Success! Data written to: auth/kubernetes/config
 ```
 
-Link the HashiCorp Vault policy with the ```ServiceAccount```:
+Link the HashiCorp Vault policy with the ```ServiceAccount``` (note `audience=vault` matches the projected ServiceAccount token in `vault-pod-kleidi-kms.yaml`):
 ``` 
-vault write auth/kubernetes/role/kleidi bound_service_account_names=kleidi-vault-auth bound_service_account_namespaces=kube-system policies=kleidi ttl=24h
+vault write auth/kubernetes/role/kleidi bound_service_account_names=kleidi-vault-auth bound_service_account_namespaces=kube-system policies=kleidi audience=vault ttl=24h
 ```
 Expected output:
 ```
@@ -378,7 +381,7 @@ spec:
   hostNetwork: true
   containers:
     - name: kleidi-kms-plugin
-      image: ghcr.io/beezy-dev/kleidi-kms-plugin:vault-781c292
+      image: ghcr.io/beezy-dev/kleidi-kms-plugin:vault-latest
       imagePullPolicy: Always
       args:
         - -provider=hvault
@@ -628,3 +631,29 @@ Expected output:
 00000200  28 01 0a                                          |(..|
 00000203
 ```
+
+## Certificate (mTLS) Authentication
+
+In addition to Kubernetes auth (`"authmethod": "k8s"`), Kleidi supports Vault TLS certificate authentication (`"authmethod": "cert"`).
+
+1. Enable Vault cert auth and register your client/CA certificate with the `kleidi` policy:
+   ```
+   vault auth enable -path=certauth cert
+   vault write auth/certauth/certs/kleidi display_name=kleidi certificate=@/path/to/ca.crt token_policies=kleidi token_ttl=1h
+   ```
+2. Configure `configuration/kleidi/cert-auth/vault-config-cert.json`:
+   ```json
+   {
+     "namespace": "",
+     "transitkey": "kleidi",
+     "vaultrole": "kleidi",
+     "address": "https://<vault-address>:8200",
+     "transitpath": "transit",
+     "authmethod": "cert",
+     "authpath": "certauth"
+   }
+   ```
+3. Provide the TLS certificates via the standard Vault environment variables (see `configuration/kleidi/cert-auth/kleidi.env` and `configuration/kleidi/cert-auth/start-kleidi.sh`):
+   - `VAULT_CACERT`
+   - `VAULT_CLIENT_CERT`
+   - `VAULT_CLIENT_KEY`

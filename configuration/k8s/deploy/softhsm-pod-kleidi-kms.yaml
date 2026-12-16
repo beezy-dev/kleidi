@@ -37,7 +37,7 @@ spec:
     command:
     - /bin/sh
     - -c
-    image: ghcr.io/beezy-dev/kleidi-kms-init:latest
+    image: ghcr.io/beezy-dev/kleidi-kms-init:hsm-latest
     imagePullPolicy: Always
     name: kleidi-kms-init
     volumeMounts:
@@ -47,7 +47,7 @@ spec:
       name: kleidi-config
   containers:
     - name: kleidi-kms-plugin
-      image: ghcr.io/beezy-dev/kleidi-kms-plugin:latest
+      image: ghcr.io/beezy-dev/kleidi-kms-plugin:hsm-latest
       imagePullPolicy: Always
       resources:
         limits:

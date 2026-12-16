@@ -11,5 +11,5 @@ docker run -d --privileged --restart always \
   -v /etc/kleidi/tls/clientcert-intermediate.pem:/etc/ssl/certs/clientcert-intermediate.pem \
   -v /etc/kleidi/tls/clientkey-intermediate.pem:/etc/ssl/certs/clientkey-intermediate.pem \
   --env-file /etc/kleidi/kleidi.env \
-  github.com/beezy-dev/kleidi-kms-plugin:latest \
+  ghcr.io/beezy-dev/kleidi-kms-plugin:vault-latest \
   -provider=hvault -configfile=/etc/kleidi/config.json -debugmode=true -listen=unix:///var/run/kleidi/kms.socket

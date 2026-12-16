@@ -12,10 +12,19 @@ The Kubernetes API server will encrypt plaintext data with a data key, request k
 Reading the payload will require access to the third-party provider via Kleidi.
 
 ## Current state
-* KMSv2 with Kubernetes 1.29 and onwards.
-* PKCS#11 interface to [SoftHSM](https://www.opendnssec.org/softhsm/) deployed on the control plane nodes.   
-* HashiCorp Vault Community/Enterprise integration
-More here [Implementation](docs/architecture.md)
+* KMSv2 (`k8s.io/kms` `v0.37.4`) with Kubernetes 1.29 and onwards (tested up to `v1.37.0`), built on Go `1.27.5`.
+* PKCS#11 interface to [SoftHSM](https://www.opendnssec.org/softhsm/) via `github.com/eclipse-keypont/crypto11` (`v1.6.8`) deployed on the control plane nodes.
+* HashiCorp Vault Community/Enterprise integration (`github.com/hashicorp/vault/api` `v1.23.0`) supporting Kubernetes auth, mTLS Certificate auth, automatic token renewal, and transit key rotation.
+
+More here: [Implementation](docs/architecture.md)
+
+## Development, Testing & Security Scanning
+
+* Static checks: `make vet` (`go vet ./...`)
+* Unit tests: `make test` (`go test -race -v ./...`)
+* Binary build (CGO enabled): `CGO_ENABLED=1 GO111MODULE=on go build -o kleidi-kms-plugin ./cmd/kleidi`
+* Container images: `make build` (`./prdContainerBuild.sh`)
+* Vulnerability scan: `make scan` (`grype dir:.`)
 
 # Deployments
 

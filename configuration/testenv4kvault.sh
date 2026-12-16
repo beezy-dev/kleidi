@@ -33,7 +33,7 @@ sleep 10
 echo -e "  -> Exporting HashiCorp Vault parameters"
 export VAULT_ADDR=http://0.0.0.0:8200
 export VAULT_TOKEN="kleidi-demo"
-export VAULT_SKIP_VERITY="true"
+export VAULT_SKIP_VERIFY="true"
 
 echo
 echo -e "  -> Enabling HashiCorp Vault transit engine"
@@ -99,7 +99,7 @@ vault write auth/kubernetes/config token_reviewer_jwt="${TOKEN}" kubernetes_host
 
 echo
 echo -e "  -> Create k8s auth role in HashiCorp Vault with kleidi ServiceAccount"
-vault write auth/kubernetes/role/kleidi bound_service_account_names=kleidi-vault-auth bound_service_account_namespaces=kube-system policies=kleidi ttl=24h
+vault write auth/kubernetes/role/kleidi bound_service_account_names=kleidi-vault-auth bound_service_account_namespaces=kube-system policies=kleidi audience=vault ttl=24h
 
 echo
 echo -e "  -> Deploy kleidi static pod with HashiCorp Vault integration"
@@ -136,8 +136,7 @@ echo -e "  -> Sleeping for 30 seconds to allow kube-apiserver to restart"
 #     echo -e "  /!\ no unencrypted prekleidi Secret object found!"
 # fi 
 
-rvho
-echo -e "  -> Checking a pre kleidi deployment Secret"
+echo "  -> Checking a pre kleidi deployment Secret"
 for i in {10..1000}; do kubectl -n kube-system exec etcd-kleidi-vault-control-plane -- sh -c "ETCDCTL_ENDPOINTS='https://127.0.0.1:2379' ETCDCTL_CACERT='/etc/kubernetes/pki/etcd/ca.crt' ETCDCTL_CERT='/etc/kubernetes/pki/etcd/server.crt' ETCDCTL_KEY='/etc/kubernetes/pki/etcd/server.key' ETCDCTL_API=3 etcdctl get /registry/secrets/default/prekleidi$i" | hexdump -C | grep Opaque; done | wc -l
 
 echo

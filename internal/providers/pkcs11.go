@@ -12,7 +12,7 @@ import (
 	"crypto/rand"
 	"fmt"
 
-	crypot11 "github.com/ThalesIgnite/crypto11"
+	"github.com/eclipse-keypont/crypto11"
 	"k8s.io/kms/pkg/service"
 )
 
@@ -25,7 +25,7 @@ type pkcs11RemoteService struct {
 
 // NewPKCS11RemoteService creates a new PKCS11 remote service with SoftHSMv2 configuration file and keyID
 func NewPKCS11RemoteService(configFilePath, keyID string) (service.Service, error) {
-	ctx, err := crypot11.ConfigureFromFile(configFilePath)
+	ctx, err := crypto11.ConfigureFromFile(configFilePath)
 	if err != nil {
 		return nil, fmt.Errorf("/!\\ %v", err)
 	}

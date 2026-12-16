@@ -31,3 +31,12 @@ If we verify a reported security vulnerability, our policy is:
 
 - A security advisory will be released on the project GitHub repository detailing the
   vulnerability, as well as recommendations for end-users to protect themselves.
+
+## Vulnerability Scanning & Dependency Baseline
+
+The repository is built on Go `1.27.5` and scanned with [Grype](https://github.com/anchore/grype):
+
+- Source and module scan: `grype dir:.` (`make scan`)
+- Compiled binary scan: `grype file:<path-to-kleidi-kms-plugin>`
+
+All direct and transitive Go module dependencies are maintained at patched versions with zero known CVEs reported by Grype on the repository and compiled binary.
