@@ -13,6 +13,7 @@ import (
 	"fmt"
 
 	"github.com/eclipse-keypont/crypto11"
+	"go.uber.org/zap"
 	"k8s.io/kms/pkg/service"
 )
 
@@ -55,10 +56,11 @@ func NewPKCS11RemoteService(configFilePath, keyID string) (service.Service, erro
 }
 
 func (s *pkcs11RemoteService) Encrypt(ctx context.Context, uid string, plaintext []byte) (*service.EncryptResponse, error) {
+	zap.L().Debug("Received encrypt request", zap.String("uid", uid))
 	nonceSize := s.aead.NonceSize()
-	result := make([]byte, nonceSize+s.aead.Overhead()+len(plaintext))
+	nonce := make([]byte, nonceSize)
 
-	n, err := rand.Read(result[:nonceSize])
+	n, err := rand.Read(nonce)
 	if err != nil {
 		return nil, err
 	}
@@ -67,10 +69,10 @@ func (s *pkcs11RemoteService) Encrypt(ctx context.Context, uid string, plaintext
 		return nil, fmt.Errorf("/!\\ unable to read sufficient random bytes")
 	}
 
-	cipherText := s.aead.Seal(result[nonceSize:nonceSize], result[:nonceSize], plaintext, []byte(s.keyID))
+	cipherText := s.aead.Seal(nonce, nonce, plaintext, []byte(s.keyID))
 
 	return &service.EncryptResponse{
-		Ciphertext: result[:nonceSize+len(cipherText)],
+		Ciphertext: cipherText,
 		KeyID:      s.keyID,
 		Annotations: map[string][]byte{
 			annotationKey: []byte("1"),
@@ -79,6 +81,7 @@ func (s *pkcs11RemoteService) Encrypt(ctx context.Context, uid string, plaintext
 }
 
 func (s *pkcs11RemoteService) Decrypt(ctx context.Context, uid string, req *service.DecryptRequest) ([]byte, error) {
+	zap.L().Debug("Received decrypt request", zap.String("uid", uid))
 
 	if len(req.Annotations) != 1 {
 		return nil, fmt.Errorf("/!\\ invalid annotations")

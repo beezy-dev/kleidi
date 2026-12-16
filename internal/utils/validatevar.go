@@ -17,7 +17,7 @@ func ValidateListenAddr(listenAddr string) (string, error) {
 
 	url, err := url.Parse(listenAddr)
 	if err != nil {
-		return url.Path, fmt.Errorf("/!\\ invalid listen-addr %q, error: %v", listenAddr, err)
+		return "", fmt.Errorf("/!\\ invalid listen-addr %q, error: %v", listenAddr, err)
 	}
 
 	if len(listenAddr) == 0 {

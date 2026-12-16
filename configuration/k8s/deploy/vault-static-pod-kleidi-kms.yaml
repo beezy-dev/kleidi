@@ -1,0 +1,54 @@
+---
+# Static Pod manifest for /etc/kubernetes/manifests/ on control-plane nodes.
+# Uses Vault mTLS cert auth ("authmethod": "cert") to avoid cold-boot apiserver circular dependencies.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kleidi-kms-plugin
+  namespace: kube-system
+  labels:
+    tier: control-plane
+    component: kleidi-kms-plugin
+spec:
+  hostNetwork: true
+  containers:
+    - name: kleidi-kms-plugin
+      image: ghcr.io/beezy-dev/kleidi-kms-plugin:vault-latest
+      imagePullPolicy: Always
+      args:
+        - -provider=hvault
+        - -configfile=/opt/kleidi/config.json
+        - -listen=unix:///tmp/kleidi/kleidi-kms-plugin.socket
+      env:
+        - name: VAULT_CACERT
+          value: /etc/kleidi/tls/ca.crt
+        - name: VAULT_CLIENT_CERT
+          value: /etc/kleidi/tls/client.crt
+        - name: VAULT_CLIENT_KEY
+          value: /etc/kleidi/tls/client.key
+      resources:
+        limits:
+          cpu: 300m
+          memory: 256Mi
+      volumeMounts:
+        - name: sock
+          mountPath: /tmp/kleidi
+        - name: kleidi-config
+          mountPath: /opt/kleidi/config.json
+          readOnly: true
+        - name: kleidi-tls
+          mountPath: /etc/kleidi/tls
+          readOnly: true
+  volumes:
+    - name: sock
+      hostPath:
+        path: /tmp/kleidi
+        type: DirectoryOrCreate
+    - name: kleidi-config
+      hostPath:
+        path: /opt/kleidi/config.json
+        type: File
+    - name: kleidi-tls
+      hostPath:
+        path: /etc/kleidi/tls
+        type: Directory

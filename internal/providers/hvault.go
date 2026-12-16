@@ -12,16 +12,19 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/hashicorp/vault/api"
-	"k8s.io/kms/pkg/service"
 	"go.uber.org/zap"
+	"k8s.io/kms/pkg/service"
 )
 
 const (
-	retrySleep = 150*time.Millisecond
+	retrySleep = 150 * time.Millisecond
 )
 
 var _ service.Service = &hvaultRemoteService{}
@@ -30,6 +33,7 @@ type hvaultRemoteService struct {
 	*api.Client
 	ClientAuthMethod api.AuthMethod
 
+	keyMu       sync.RWMutex
 	LatestKeyID string
 	Namespace   string `json:"namespace"`
 	Transitkey  string `json:"transitkey"`
@@ -40,19 +44,39 @@ type hvaultRemoteService struct {
 	AuthMethod  string `json:"authmethod"`
 }
 
+func (s *hvaultRemoteService) getLatestKeyID() string {
+	s.keyMu.RLock()
+	defer s.keyMu.RUnlock()
+	return s.LatestKeyID
+}
+
+func (s *hvaultRemoteService) setLatestKeyID(id string) {
+	s.keyMu.Lock()
+	defer s.keyMu.Unlock()
+	s.LatestKeyID = id
+}
+
 func fatalOrErr(err error) error {
 	// it can happen that token gets ivalidated - shutdown in these cases
 	// for others it just "flows through"
 	wrappedErr := WrapVaultError(err.Error())
 	if errors.Is(wrappedErr, ErrInvalidToken) {
 		zap.L().Fatal("EXIT:token: invalid token, restarting.")
-		return err		
+		return err
 	}
 	return err
 }
 
 func readConfig(configFilePath string) *hvaultRemoteService {
-	data, err := os.ReadFile(configFilePath)
+	cleanPath := filepath.Clean(configFilePath)
+	info, err := os.Stat(cleanPath)
+	if err != nil {
+		zap.L().Fatal("EXIT:ctx: failed to stat vault config file with error: " + err.Error())
+	}
+	if info.IsDir() {
+		zap.L().Fatal("EXIT:ctx: vault config path is a directory: " + cleanPath)
+	}
+	data, err := os.ReadFile(cleanPath) // #nosec G304 -- configFilePath is an operator-supplied CLI flag path
 	if err != nil {
 		zap.L().Fatal("EXIT:ctx: failed to read vault config file with error: " + err.Error())
 	}
@@ -112,8 +136,9 @@ func NewVaultClientRemoteService(configFilePath string) (service.Service, error)
 	if err != nil {
 		zap.L().Fatal("ERROR:key: unable to find transit key, restarting: " + err.Error())
 	}
-	vaultService.LatestKeyID = createLatestTransitKeyId(key)
-	zap.L().Info("Received key ID on startup: " + vaultService.LatestKeyID)
+	latestKeyID := createLatestTransitKeyId(key)
+	vaultService.setLatestKeyID(latestKeyID)
+	zap.L().Info("Received key ID on startup: " + latestKeyID)
 
 	// initial token check
 	err = vaultService.CheckTokenValidity(context.Background())
@@ -125,16 +150,26 @@ func NewVaultClientRemoteService(configFilePath string) (service.Service, error)
 }
 
 func (s *hvaultRemoteService) Encrypt(ctx context.Context, uid string, plaintext []byte) (*service.EncryptResponse, error) {
-	zap.L().Debug("Received encrypt request with UID: " + uid)
+	zap.L().Debug("Received encrypt request", zap.String("uid", uid))
 	enresult, err := s.encrypt(ctx, plaintext)
 	if err != nil {
-		zap.L().Error("enresult: invalid response")
+		zap.L().Error("enresult: invalid response", zap.String("uid", uid))
 		return nil, errors.New("Invalid response")
+	}
+
+	currentKeyID := s.getLatestKeyID()
+	if ctVer := extractVaultCiphertextVersion(enresult); ctVer != "" && ctVer != extractKeyIDVersion(currentKeyID) {
+		if key, kerr := s.GetTransitKey(ctx); kerr == nil {
+			if refreshed := createLatestTransitKeyId(key); refreshed != "" {
+				s.setLatestKeyID(refreshed)
+				currentKeyID = refreshed
+			}
+		}
 	}
 
 	return &service.EncryptResponse{
 		Ciphertext: enresult,
-		KeyID:      s.LatestKeyID,
+		KeyID:      currentKeyID,
 		Annotations: map[string][]byte{
 			annotationKey: []byte("1"),
 		},
@@ -162,13 +197,17 @@ func (s *hvaultRemoteService) encrypt(ctx context.Context, plaintext []byte) ([]
 }
 
 func (s *hvaultRemoteService) Decrypt(ctx context.Context, uid string, req *service.DecryptRequest) ([]byte, error) {
-	zap.L().Debug("Received decrypt request with UID: " + uid)
+	zap.L().Debug("Received decrypt request", zap.String("uid", uid))
 	if len(req.Annotations) != 1 {
-		zap.L().Error("len:annotations: " + fmt.Sprintf("%v", req.Annotations))
+		zap.L().Error("len:annotations: "+fmt.Sprintf("%v", req.Annotations), zap.String("uid", uid))
 		return nil, fmt.Errorf("/!\\ invalid annotations")
 	}
 	if v, ok := req.Annotations[annotationKey]; !ok || string(v) != "1" {
 		return nil, fmt.Errorf("/!\\ invalid version in annotations")
+	}
+	if !isValidVaultKeyID(req.KeyID) {
+		zap.L().Error("invalid keyID", zap.String("uid", uid), zap.String("keyID", req.KeyID))
+		return nil, fmt.Errorf("/!\\ invalid keyID")
 	}
 	return s.decrypt(ctx, []byte(req.Ciphertext))
 }
@@ -206,8 +245,9 @@ func (s *hvaultRemoteService) Status(ctx context.Context) (*service.StatusRespon
 		return s.createStatusResponse(healthNOK), err
 	}
 	// extract the latest and create key id for it
-	s.LatestKeyID = createLatestTransitKeyId(key)
-	zap.L().Debug("Key ID updated to: " + s.LatestKeyID)
+	latestKeyID := createLatestTransitKeyId(key)
+	s.setLatestKeyID(latestKeyID)
+	zap.L().Debug("Key ID updated to: " + latestKeyID)
 	// do healthcheck
 	err = s.Health(ctx)
 	if err != nil {
@@ -247,7 +287,7 @@ func (s *hvaultRemoteService) createStatusResponse(healthz string) *service.Stat
 	return &service.StatusResponse{
 		Version: "v2",
 		Healthz: healthz,
-		KeyID:   s.LatestKeyID,
+		KeyID:   s.getLatestKeyID(),
 	}
 }
 
@@ -268,23 +308,100 @@ func (s *hvaultRemoteService) GetTransitKey(ctx context.Context) (*api.Secret, e
 	return key, nil
 }
 
+// formatVaultValue converts numeric or string Vault API fields into a canonical string.
+func formatVaultValue(v any) string {
+	switch val := v.(type) {
+	case nil:
+		return ""
+	case json.Number:
+		return val.String()
+	case string:
+		return val
+	case int:
+		return strconv.Itoa(val)
+	case int64:
+		return strconv.FormatInt(val, 10)
+	case float64:
+		return strconv.FormatInt(int64(val), 10)
+	default:
+		return fmt.Sprintf("%v", val)
+	}
+}
+
+func parseVaultInt(v any) int {
+	n, err := strconv.Atoi(formatVaultValue(v))
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// extractVaultCiphertextVersion returns the key version N from a Vault ciphertext ("vault:vN:...").
+func extractVaultCiphertextVersion(ct []byte) string {
+	s := string(ct)
+	if !strings.HasPrefix(s, "vault:v") {
+		return ""
+	}
+	rest := strings.TrimPrefix(s, "vault:v")
+	ver, _, ok := strings.Cut(rest, ":")
+	if !ok {
+		return ""
+	}
+	n, err := strconv.Atoi(ver)
+	if err != nil || n <= 0 {
+		return ""
+	}
+	return ver
+}
+
+// extractKeyIDVersion validates a Vault key ID ("kleidi-kms-plugin_<N>_<ts>") and returns "<N>".
+func extractKeyIDVersion(id string) string {
+	prefix := keyID + "_"
+	if !strings.HasPrefix(id, prefix) {
+		return ""
+	}
+	rest := strings.TrimPrefix(id, prefix)
+	ver, ts, ok := strings.Cut(rest, "_")
+	if !ok || ts == "" {
+		return ""
+	}
+	n, err := strconv.Atoi(ver)
+	if err != nil || n <= 0 {
+		return ""
+	}
+	return ver
+}
+
+func isValidVaultKeyID(id string) bool {
+	return extractKeyIDVersion(id) != ""
+}
+
 func createLatestTransitKeyId(key *api.Secret) string {
-	latest_version := fmt.Sprintf("%s", key.Data["latest_version"])
+	if key == nil || key.Data == nil {
+		return ""
+	}
+	latestVersion := formatVaultValue(key.Data["latest_version"])
+	if latestVersion == "" {
+		return ""
+	}
 	keys := make(map[string]interface{})
 	if a, ok := key.Data["keys"].(map[string]interface{}); ok {
 		keys = a
 	}
+	timestamp := formatVaultValue(keys[latestVersion])
+	if timestamp == "" {
+		return ""
+	}
 	// key id is concatenated from keyID (constant), field latest_version (a number),
 	// field keys[latest_version] which is creation timestamp of that key version
-	latest_key_id := fmt.Sprintf("%s_%s_%s", keyID, latest_version, keys[latest_version])
-	return latest_key_id
+	return fmt.Sprintf("%s_%s_%s", keyID, latestVersion, timestamp)
 }
 
 func (s *hvaultRemoteService) GetVaultToken(ctx context.Context) (*api.Secret, error) {
 	// requires policy to have: "auth/token/lookup-self read and "auth/token/renew-self" update
-	path := fmt.Sprintf("auth/token/lookup-self")
+	path := "auth/token/lookup-self"
 
-	token, err := retryVaultOp(s, ctx, 3, retrySleep, func()(*api.Secret, error){
+	token, err := retryVaultOp(s, ctx, 3, retrySleep, func() (*api.Secret, error) {
 		return s.Client.Logical().ReadWithContext(ctx, path)
 	})
 	if err != nil {
@@ -300,8 +417,8 @@ func (s *hvaultRemoteService) CheckTokenValidity(ctx context.Context) error {
 		return err
 	}
 
-	creation_ttl, _ := strconv.Atoi(fmt.Sprintf("%s", token.Data["creation_ttl"]))
-	ttl, _ := strconv.Atoi(fmt.Sprintf("%s", token.Data["ttl"]))
+	creation_ttl := parseVaultInt(token.Data["creation_ttl"])
+	ttl := parseVaultInt(token.Data["ttl"])
 
 	zap.L().Debug("Token: " + fmt.Sprintf("%v", map[string]interface{}{
 		"creation_ttl":     creation_ttl,
@@ -336,12 +453,11 @@ func (s *hvaultRemoteService) CheckTokenValidity(ctx context.Context) error {
 
 func (s *hvaultRemoteService) RenewOwnToken(ctx context.Context, creation_ttl int) error {
 	// renews with the original creation_ttl
-	path := fmt.Sprintf("auth/token/renew-self")
-	_, err := retryVaultOp(s, ctx, 3, retrySleep, func()(*api.Secret, error){
-		return s.Client.Logical().WriteWithContext(ctx, path, 
-			map[string]any{"data": map[string]any{
-				"ttl":       fmt.Sprintf("%d", creation_ttl),
-				"renewable": "true"}})
+	path := "auth/token/renew-self"
+	_, err := retryVaultOp(s, ctx, 3, retrySleep, func() (*api.Secret, error) {
+		return s.Client.Logical().WriteWithContext(ctx, path, map[string]any{
+			"increment": fmt.Sprintf("%ds", creation_ttl),
+		})
 	})
 	if err != nil {
 		return fatalOrErr(err)
@@ -349,7 +465,7 @@ func (s *hvaultRemoteService) RenewOwnToken(ctx context.Context, creation_ttl in
 	return nil
 }
 
-func retryVaultOp[T any](s *hvaultRemoteService, ctx context.Context, amount int, sleepTime time.Duration, f func()(T, error)) (result T, err error) {
+func retryVaultOp[T any](s *hvaultRemoteService, ctx context.Context, amount int, sleepTime time.Duration, f func() (T, error)) (result T, err error) {
 	// Retries operation f() "amount", times, with "sleepTime" in between them.
 	// If operation cannot be performed due to e.g. expired login, try to login in again and retry.
 	// Applicable wherever read/write call to Vault is performed.
@@ -362,11 +478,11 @@ func retryVaultOp[T any](s *hvaultRemoteService, ctx context.Context, amount int
 			if err != nil {
 				zap.L().Error("Got error: " + err.Error())
 				wrappedErr := WrapVaultError(err.Error())
-				if errors.Is(wrappedErr, ErrInvalidToken) {
+				if errors.Is(wrappedErr, ErrInvalidToken) && s.ClientAuthMethod != nil {
 					// re-login
-					_, err := s.Client.Auth().Login(ctx, s.ClientAuthMethod)
-					if err != nil {
-						zap.L().Error("Error: Could not relogin: " + err.Error())
+					_, loginErr := s.Client.Auth().Login(ctx, s.ClientAuthMethod)
+					if loginErr != nil {
+						zap.L().Error("Error: Could not relogin: " + loginErr.Error())
 					} else {
 						// relogin OK
 						zap.L().Debug("Relogin succesful.")
@@ -377,7 +493,15 @@ func retryVaultOp[T any](s *hvaultRemoteService, ctx context.Context, amount int
 				zap.L().Debug("Operation succeded on attempt " + fmt.Sprintf("%d", i+1))
 				return result, nil
 			}
-			time.Sleep(sleepTime)
+			if i < amount-1 {
+				timer := time.NewTimer(sleepTime)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return result, ctx.Err()
+				case <-timer.C:
+				}
+			}
 		}
 	}
 	return result, err

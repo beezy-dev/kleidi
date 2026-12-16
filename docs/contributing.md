@@ -157,13 +157,11 @@ The project is using standard Go error handling with the following rules:
 
 ### Logging standards
 
-The project is using `klog` on top of `zap` logging. The log engine is configured via command line arguments:
- * `--v` verbosity of info logs, default value is 3, allowed values are 0-5.
- * `--zap-encoder` log message encoder, default value is `console`, allowed values are `console`, `json`.
+The project uses structured `go.uber.org/zap` logging (`console` encoder on `stderr`, configured in `internal/logger/logger.go`). Log verbosity is controlled via the CLI flag:
+ * `-debugmode` (`bool`, default `false`): enables `DebugLevel` logs and development mode; when `false`, logs at `InfoLevel`.
 
 Logging rules:
- * Fatal: core component stopped to work, better to terminate the application
- * Error: application doesn't work properly, operator has to wake up and fix the problem
- * Info: must to know information, included recoverable errors, this level ignores `--v` settings
- * V(1-3).Info: good to know information
- * V(4-5).Info: debug logs, do not use in production, may contains sensitive information
+ * `Fatal`: unrecoverable startup or fatal component failure — terminates the process
+ * `Error`: operation failed; requires operator or caller attention
+ * `Info`: key operational lifecycle events (startup flags, key IDs, health/token status)
+ * `Debug`: detailed troubleshooting logs (`-debugmode=true`); do not enable in production as they may contain request metadata

@@ -65,22 +65,23 @@ func (e *hVaultErr) Is(target error) bool {
 	return false
 }
 
-// Pre-defined constant errors for specific conditions.
+// Pre-defined constant errors and compiled regexes.
 var (
 	ErrInvalidToken = &hVaultErr{StatusCode: 403, originalError: "invalid token"}
 	ErrVaultSealed  = &hVaultErr{StatusCode: 503, originalError: "Vault is sealed"}
+
+	vaultErrRegex = regexp.MustCompile(
+		`URL: (\S+) (\S+)\s*` +
+			`Code: (\d+)\. .*?:\s*` +
+			`(?s)(.*)`)
+	vaultNamespaceRegex = regexp.MustCompile(`Namespace: (.+)\n`)
 )
 
 // WrapVaultError parses a raw Vault error string and wraps it
 // in a structured hVaultErr. It uses regular expressions to
 // extract key information.
 func WrapVaultError(errString string) error {
-	re := regexp.MustCompile(
-		`URL: (\S+) (\S+)\s*` +
-			`Code: (\d+)\. .*?:\s*` +
-			`(?s)(.*)`)
-
-	match := re.FindStringSubmatch(errString)
+	match := vaultErrRegex.FindStringSubmatch(errString)
 	if len(match) < 4 {
 		// If parsing fails, just return a generic wrapped error.
 		return fmt.Errorf("failed to parse Vault error string: %w", fmt.Errorf("%s", errString))
@@ -99,8 +100,7 @@ func WrapVaultError(errString string) error {
 	errorBody := match[4]
 
 	// Extract the namespace, which is optional.
-	namespaceRe := regexp.MustCompile(`Namespace: (.+)\n`)
-	namespaceMatch := namespaceRe.FindStringSubmatch(errString)
+	namespaceMatch := vaultNamespaceRegex.FindStringSubmatch(errString)
 	namespace := ""
 	if len(namespaceMatch) > 1 {
 		namespace = strings.TrimSpace(namespaceMatch[1])

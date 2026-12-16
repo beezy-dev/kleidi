@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "release-*"
+      - "dev/*"
+      - "feat/*"
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run unit tests with race detector
+        run: go test -race -v -cover ./...
+
+      - name: Build binary
+        run: CGO_ENABLED=1 GO111MODULE=on go build -ldflags "-X main.kleidiVersion=${GITHUB_SHA::7}" -o /tmp/kleidi-kms-plugin ./cmd/kleidi
+
+      - name: Scan repository with Grype
+        uses: anchore/scan-action@v6
+        with:
+          path: "."
+          fail-build: true
+          severity-cutoff: high
+
+      - name: Scan compiled binary with Grype
+        uses: anchore/scan-action@v6
+        with:
+          path: "/tmp/kleidi-kms-plugin"
+          fail-build: true
+          severity-cutoff: high

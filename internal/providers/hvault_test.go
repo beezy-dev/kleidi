@@ -9,8 +9,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/vault/api"
 	"k8s.io/kms/pkg/service"
@@ -67,7 +69,14 @@ func TestCreateLatestTransitKeyId(t *testing.T) {
 
 func newMockVaultService(t *testing.T, tokenTTL int) (*hvaultRemoteService, *atomic.Int32) {
 	t.Helper()
+	svc, renewCalls, _ := newMockVaultServiceWithBody(t, tokenTTL)
+	return svc, renewCalls
+}
+
+func newMockVaultServiceWithBody(t *testing.T, tokenTTL int) (*hvaultRemoteService, *atomic.Int32, *atomic.Value) {
+	t.Helper()
 	var renewCalls atomic.Int32
+	var renewBody atomic.Value
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/transit/keys/kms-key", func(w http.ResponseWriter, r *http.Request) {
@@ -127,6 +136,12 @@ func newMockVaultService(t *testing.T, tokenTTL int) (*hvaultRemoteService, *ato
 		})
 	})
 	mux.HandleFunc("/v1/auth/token/renew-self", func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		renewBody.Store(payload)
 		renewCalls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -152,7 +167,7 @@ func newMockVaultService(t *testing.T, tokenTTL int) (*hvaultRemoteService, *ato
 		Transitkey:  "kms-key",
 		TransitPath: "transit",
 		LatestKeyID: "kleidi-kms-plugin_1_1700000000",
-	}, &renewCalls
+	}, &renewCalls, &renewBody
 }
 
 func TestHVaultRemoteServiceOperations(t *testing.T) {
@@ -197,11 +212,135 @@ func TestHVaultRemoteServiceOperations(t *testing.T) {
 }
 
 func TestHVaultTokenRenewalTriggered(t *testing.T) {
-	svc, renewCalls := newMockVaultService(t, 50)
+	svc, renewCalls, renewBody := newMockVaultServiceWithBody(t, 50)
 	if err := svc.CheckTokenValidity(context.Background()); err != nil {
 		t.Fatalf("CheckTokenValidity failed: %v", err)
 	}
 	if renewCalls.Load() != 1 {
 		t.Errorf("expected 1 token renewal when ttl=50/300, got %d", renewCalls.Load())
+	}
+	payload, ok := renewBody.Load().(map[string]any)
+	if !ok {
+		t.Fatalf("expected recorded renew-self JSON payload, got %T", renewBody.Load())
+	}
+	if payload["increment"] != "300s" {
+		t.Errorf("expected top-level increment \"300s\", got %v", payload)
+	}
+}
+
+func TestHVaultEncryptRotationKeyIDSync(t *testing.T) {
+	svc, _ := newMockVaultService(t, 250)
+	// Initial key ID is v1, while mock transit encrypt already returns vault:v2:...
+	encResp, err := svc.Encrypt(context.Background(), "uid-rot", []byte("dek"))
+	if err != nil {
+		t.Fatalf("Encrypt failed: %v", err)
+	}
+	if encResp.KeyID != "kleidi-kms-plugin_2_1700000123" {
+		t.Errorf("expected rotated KeyID \"kleidi-kms-plugin_2_1700000123\", got %q", encResp.KeyID)
+	}
+}
+
+func TestHVaultConcurrentStatusAndEncrypt(t *testing.T) {
+	svc, _ := newMockVaultService(t, 250)
+	ctx := context.Background()
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for j := 0; j < 10; j++ {
+				if worker%2 == 0 {
+					if _, err := svc.Status(ctx); err != nil {
+						t.Errorf("Status failed: %v", err)
+					}
+				} else {
+					if _, err := svc.Encrypt(ctx, "uid-race", []byte("dek-data")); err != nil {
+						t.Errorf("Encrypt failed: %v", err)
+					}
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+}
+
+func TestHVaultDecryptKeyIDValidation(t *testing.T) {
+	svc, _ := newMockVaultService(t, 250)
+	ctx := context.Background()
+
+	encResp, err := svc.Encrypt(ctx, "uid-valid", []byte("dek"))
+	if err != nil {
+		t.Fatalf("Encrypt failed: %v", err)
+	}
+
+	invalidKeyIDs := []string{
+		"",
+		"other-plugin_1_1700000000",
+		"kleidi-kms-plugin",
+		"kleidi-kms-plugin_0_1700000000",
+		"kleidi-kms-plugin_abc_1700000000",
+		"kleidi-kms-plugin_1_",
+	}
+	for _, badID := range invalidKeyIDs {
+		_, err := svc.Decrypt(ctx, "uid-bad-keyid", &service.DecryptRequest{
+			Ciphertext:  encResp.Ciphertext,
+			KeyID:       badID,
+			Annotations: encResp.Annotations,
+		})
+		if err == nil {
+			t.Errorf("expected error for invalid KeyID %q, got nil", badID)
+		}
+	}
+
+	plain, err := svc.Decrypt(ctx, "uid-valid-keyid", &service.DecryptRequest{
+		Ciphertext:  encResp.Ciphertext,
+		KeyID:       "kleidi-kms-plugin_1_1700000000",
+		Annotations: encResp.Annotations,
+	})
+	if err != nil || string(plain) != "dek" {
+		t.Errorf("expected valid historical KeyID decryption to succeed, got %q, err=%v", plain, err)
+	}
+}
+
+func TestRetryVaultOpContextCancellation(t *testing.T) {
+	svc, _ := newMockVaultService(t, 250)
+	ctx, cancel := context.WithCancel(context.Background())
+	var calls int
+	start := time.Now()
+
+	_, err := retryVaultOp(svc, ctx, 5, 5*time.Second, func() (string, error) {
+		calls++
+		cancel()
+		return "", context.DeadlineExceeded
+	})
+	if err != context.Canceled {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	if calls != 1 {
+		t.Errorf("expected 1 attempt before cancel, got %d", calls)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("retryVaultOp did not abort promptly on cancel: %v", elapsed)
+	}
+}
+
+func TestCreateLatestTransitKeyIdEdgeCases(t *testing.T) {
+	if got := createLatestTransitKeyId(nil); got != "" {
+		t.Errorf("expected empty string for nil secret, got %q", got)
+	}
+	if got := createLatestTransitKeyId(&api.Secret{}); got != "" {
+		t.Errorf("expected empty string for nil Data, got %q", got)
+	}
+	secretInt := &api.Secret{
+		Data: map[string]interface{}{
+			"latest_version": 3,
+			"keys": map[string]interface{}{
+				"3": int64(1700000999),
+			},
+		},
+	}
+	if got := createLatestTransitKeyId(secretInt); got != "kleidi-kms-plugin_3_1700000999" {
+		t.Errorf("unexpected key ID for int/int64: %q", got)
 	}
 }
