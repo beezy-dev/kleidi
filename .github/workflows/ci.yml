@@ -27,6 +27,9 @@ jobs:
       - name: Run go vet
         run: go vet ./...
 
+      - name: Run gosec
+        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 ./...
+
       - name: Run unit tests with race detector
         run: go test -race -v -cover ./...
 
