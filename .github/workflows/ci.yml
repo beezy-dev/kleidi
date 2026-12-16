@@ -34,7 +34,7 @@ jobs:
         run: go test -race -v -cover ./...
 
       - name: Build binary
-        run: CGO_ENABLED=1 GO111MODULE=on go build -ldflags "-X main.kleidiVersion=${GITHUB_SHA::7}" -o /tmp/kleidi-kms-plugin ./cmd/kleidi
+        run: mkdir -p /tmp/kleidi-bin && CGO_ENABLED=1 GO111MODULE=on go build -ldflags "-X main.kleidiVersion=${GITHUB_SHA::7}" -o /tmp/kleidi-bin/kleidi-kms-plugin ./cmd/kleidi
 
       - name: Scan repository with Grype
         uses: anchore/scan-action@v6
@@ -46,6 +46,6 @@ jobs:
       - name: Scan compiled binary with Grype
         uses: anchore/scan-action@v6
         with:
-          path: "/tmp/kleidi-kms-plugin"
+          path: "/tmp/kleidi-bin"
           fail-build: true
           severity-cutoff: high
