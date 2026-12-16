@@ -1,0 +1,204 @@
+package kmsv2
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/beezy-dev/kleidi/internal/observability"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	kmsapi "k8s.io/kms/apis/v2"
+	"k8s.io/kms/pkg/service"
+)
+
+type mockProvider struct {
+	name   string
+	keyID  string
+	closed atomic.Bool
+}
+
+func (m *mockProvider) Name() string { return m.name }
+
+func (m *mockProvider) Close(context.Context) error {
+	m.closed.Store(true)
+	return nil
+}
+
+func (m *mockProvider) Status(context.Context) (*service.StatusResponse, error) {
+	return &service.StatusResponse{
+		Version: "v2",
+		Healthz: "ok",
+		KeyID:   m.keyID,
+	}, nil
+}
+
+func (m *mockProvider) Encrypt(_ context.Context, _ string, plaintext []byte) (*service.EncryptResponse, error) {
+	ct := append([]byte("enc:"), plaintext...)
+	return &service.EncryptResponse{
+		Ciphertext:  ct,
+		KeyID:       m.keyID,
+		Annotations: map[string][]byte{"v2.kleidi.beezy.dev": []byte("1")},
+	}, nil
+}
+
+func (m *mockProvider) Decrypt(_ context.Context, _ string, req *service.DecryptRequest) ([]byte, error) {
+	if !bytes.HasPrefix(req.Ciphertext, []byte("enc:")) {
+		return nil, errors.New("bad ciphertext")
+	}
+	return bytes.TrimPrefix(req.Ciphertext, []byte("enc:")), nil
+}
+
+func dialUnixKMS(t *testing.T, sockPath string) kmsapi.KeyManagementServiceClient {
+	t.Helper()
+	conn, err := grpc.NewClient(
+		"unix://"+sockPath,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", sockPath)
+		}),
+	)
+	if err != nil {
+		t.Fatalf("grpc.NewClient failed: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return kmsapi.NewKeyManagementServiceClient(conn)
+}
+
+func waitForSocket(t *testing.T, sockPath string) os.FileInfo {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if info, err := os.Stat(sockPath); err == nil {
+			return info
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for socket %s", sockPath)
+	return nil
+}
+
+func TestServerLifecycleAndSocketPermissions(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode os.FileMode
+	}{
+		{name: "default_0600", mode: 0o600},
+		{name: "group_0660", mode: 0o660},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sockPath := filepath.Join(t.TempDir(), "nested", "kleidi.socket")
+			prov := &mockProvider{name: "mock", keyID: "key-1"}
+			metrics := observability.NewMetrics()
+
+			srv, err := NewServer(prov, Config{
+				Address:             sockPath,
+				SocketMode:          tc.mode,
+				SocketCheckInterval: -1,
+				Metrics:             metrics,
+			})
+			if err != nil {
+				t.Fatalf("NewServer failed: %v", err)
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			errCh := make(chan error, 1)
+			var wg sync.WaitGroup
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				errCh <- srv.Run(ctx)
+			}()
+
+			info := waitForSocket(t, sockPath)
+			if got := info.Mode().Perm(); got != tc.mode {
+				cancel()
+				wg.Wait()
+				t.Fatalf("expected socket mode %o, got %o", tc.mode, got)
+			}
+
+			client := dialUnixKMS(t, sockPath)
+			statusResp, err := client.Status(context.Background(), &kmsapi.StatusRequest{})
+			if err != nil {
+				t.Fatalf("Status RPC failed: %v", err)
+			}
+			if statusResp.GetHealthz() != "ok" || statusResp.GetKeyId() != "key-1" {
+				t.Fatalf("unexpected StatusResponse: %+v", statusResp)
+			}
+
+			encResp, err := client.Encrypt(context.Background(), &kmsapi.EncryptRequest{
+				Uid:       "u1",
+				Plaintext: []byte("dek-seed"),
+			})
+			if err != nil {
+				t.Fatalf("Encrypt RPC failed: %v", err)
+			}
+
+			decResp, err := client.Decrypt(context.Background(), &kmsapi.DecryptRequest{
+				Uid:         "u1",
+				Ciphertext:  encResp.GetCiphertext(),
+				KeyId:       encResp.GetKeyId(),
+				Annotations: encResp.GetAnnotations(),
+			})
+			if err != nil {
+				t.Fatalf("Decrypt RPC failed: %v", err)
+			}
+			if string(decResp.GetPlaintext()) != "dek-seed" {
+				t.Fatalf("expected plaintext \"dek-seed\", got %q", decResp.GetPlaintext())
+			}
+
+			cancel()
+			wg.Wait()
+			if runErr := <-errCh; runErr != nil {
+				t.Fatalf("Server.Run returned unexpected error: %v", runErr)
+			}
+			if !prov.closed.Load() {
+				t.Error("expected provider.Close to be called on shutdown")
+			}
+			if _, statErr := os.Stat(sockPath); !os.IsNotExist(statErr) {
+				t.Errorf("expected socket %s to be removed on shutdown", sockPath)
+			}
+		})
+	}
+}
+
+func TestServerSocketWatchdogShutdown(t *testing.T) {
+	sockPath := filepath.Join(t.TempDir(), "watchdog.socket")
+	prov := &mockProvider{name: "mock", keyID: "key-w"}
+
+	srv, err := NewServer(prov, Config{
+		Address:             sockPath,
+		SocketCheckInterval: 20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("NewServer failed: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- srv.Run(ctx)
+	}()
+
+	waitForSocket(t, sockPath)
+	if err := os.Remove(sockPath); err != nil {
+		t.Fatalf("failed to remove socket: %v", err)
+	}
+
+	runErr := <-errCh
+	if !errors.Is(runErr, ErrSocketRemoved) {
+		t.Fatalf("expected ErrSocketRemoved, got %v", runErr)
+	}
+	if !prov.closed.Load() {
+		t.Error("expected provider.Close to be called when watchdog triggers")
+	}
+}

@@ -1,0 +1,268 @@
+package kmsv2
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/beezy-dev/kleidi/internal/core"
+	"github.com/beezy-dev/kleidi/internal/observability"
+	"go.uber.org/zap"
+	"google.golang.org/grpc"
+	kmsapi "k8s.io/kms/apis/v2"
+	"k8s.io/kms/pkg/service"
+)
+
+const (
+	defaultSocketMode          os.FileMode = 0o600
+	defaultRequestTimeout                  = 10 * time.Second
+	defaultSocketCheckInterval             = 10 * time.Second
+	shutdownGracePeriod                    = 5 * time.Second
+)
+
+// ErrSocketRemoved indicates the Unix domain socket file disappeared while serving.
+var ErrSocketRemoved = errors.New("unix socket removed")
+
+// Config configures the unified KMSv2 gRPC server.
+type Config struct {
+	Address             string
+	SocketMode          os.FileMode
+	RequestTimeout      time.Duration
+	SocketCheckInterval time.Duration
+	Metrics             *observability.Metrics
+}
+
+// Server adapts a core.Provider to the Kubernetes KMSv2 gRPC API.
+type Server struct {
+	kmsapi.UnsafeKeyManagementServiceServer
+	provider core.Provider
+	cfg      Config
+}
+
+// NewServer creates a KMSv2 gRPC Server for provider using cfg defaults where unset.
+func NewServer(provider core.Provider, cfg Config) (*Server, error) {
+	if provider == nil {
+		return nil, errors.New("provider cannot be nil")
+	}
+	if cfg.Address == "" {
+		return nil, errors.New("listen address cannot be empty")
+	}
+	if cfg.SocketMode == 0 {
+		cfg.SocketMode = defaultSocketMode
+	}
+	if cfg.RequestTimeout == 0 {
+		cfg.RequestTimeout = defaultRequestTimeout
+	}
+	if cfg.SocketCheckInterval == 0 {
+		cfg.SocketCheckInterval = defaultSocketCheckInterval
+	}
+	return &Server{
+		provider: provider,
+		cfg:      cfg,
+	}, nil
+}
+
+// Status handles KMSv2 Status RPCs and updates health/active-key metrics.
+func (s *Server) Status(ctx context.Context, _ *kmsapi.StatusRequest) (*kmsapi.StatusResponse, error) {
+	opCtx, cancel := s.withTimeout(ctx)
+	defer cancel()
+
+	start := time.Now()
+	resp, err := s.provider.Status(opCtx)
+	duration := time.Since(start)
+
+	if s.cfg.Metrics != nil {
+		name := s.provider.Name()
+		s.cfg.Metrics.RecordRequest(name, "status", duration, err)
+		s.cfg.Metrics.SetHealth(name, err == nil && resp != nil && resp.Healthz == "ok")
+		if resp != nil && resp.KeyID != "" {
+			s.cfg.Metrics.SetActiveKeyID(name, resp.KeyID)
+		}
+	}
+
+	if resp == nil {
+		return nil, err
+	}
+	return &kmsapi.StatusResponse{
+		Version: resp.Version,
+		Healthz: resp.Healthz,
+		KeyId:   resp.KeyID,
+	}, err
+}
+
+// Encrypt handles KMSv2 Encrypt RPCs and records Prometheus metrics.
+func (s *Server) Encrypt(ctx context.Context, req *kmsapi.EncryptRequest) (*kmsapi.EncryptResponse, error) {
+	opCtx, cancel := s.withTimeout(ctx)
+	defer cancel()
+
+	start := time.Now()
+	resp, err := s.provider.Encrypt(opCtx, req.GetUid(), req.GetPlaintext())
+	duration := time.Since(start)
+
+	if s.cfg.Metrics != nil {
+		name := s.provider.Name()
+		s.cfg.Metrics.RecordRequest(name, "encrypt", duration, err)
+		if resp != nil && resp.KeyID != "" {
+			s.cfg.Metrics.SetActiveKeyID(name, resp.KeyID)
+		}
+	}
+
+	if err != nil {
+		return nil, err
+	}
+	return &kmsapi.EncryptResponse{
+		Ciphertext:  resp.Ciphertext,
+		KeyId:       resp.KeyID,
+		Annotations: resp.Annotations,
+	}, nil
+}
+
+// Decrypt handles KMSv2 Decrypt RPCs and records Prometheus metrics.
+func (s *Server) Decrypt(ctx context.Context, req *kmsapi.DecryptRequest) (*kmsapi.DecryptResponse, error) {
+	opCtx, cancel := s.withTimeout(ctx)
+	defer cancel()
+
+	start := time.Now()
+	plaintext, err := s.provider.Decrypt(opCtx, req.GetUid(), &service.DecryptRequest{
+		Ciphertext:  req.GetCiphertext(),
+		KeyID:       req.GetKeyId(),
+		Annotations: req.GetAnnotations(),
+	})
+	duration := time.Since(start)
+
+	if s.cfg.Metrics != nil {
+		s.cfg.Metrics.RecordRequest(s.provider.Name(), "decrypt", duration, err)
+	}
+
+	if err != nil {
+		return nil, err
+	}
+	return &kmsapi.DecryptResponse{
+		Plaintext: plaintext,
+	}, nil
+}
+
+// Run prepares the Unix domain socket, starts the gRPC server and optional socket watchdog,
+// and performs graceful shutdown of both gRPC and the underlying provider when ctx is canceled.
+func (s *Server) Run(ctx context.Context) error {
+	isAbstract := strings.HasPrefix(s.cfg.Address, "@")
+	if !isAbstract {
+		if err := os.MkdirAll(filepath.Dir(s.cfg.Address), 0o700); err != nil {
+			return fmt.Errorf("create socket directory: %w", err)
+		}
+		if err := os.Remove(s.cfg.Address); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove stale socket %q: %w", s.cfg.Address, err)
+		}
+	}
+
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "unix", s.cfg.Address)
+	if err != nil {
+		return fmt.Errorf("listen unix %q: %w", s.cfg.Address, err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	if !isAbstract {
+		if err := os.Chmod(s.cfg.Address, s.cfg.SocketMode); err != nil { // #nosec G302 -- operator-configured socket mode validated to 0600/0660
+			return fmt.Errorf("chmod socket %q: %w", s.cfg.Address, err)
+		}
+		defer func() { _ = os.Remove(s.cfg.Address) }()
+	}
+
+	grpcSrv := grpc.NewServer(grpc.StatsHandler(observability.NewGRPCServerHandler()))
+	kmsapi.RegisterKeyManagementServiceServer(grpcSrv, s)
+
+	runCtx, cancelRun := context.WithCancelCause(ctx)
+	defer cancelRun(nil)
+
+	serveErrCh := make(chan error, 1)
+	go func() {
+		serveErrCh <- grpcSrv.Serve(ln)
+	}()
+
+	var wg sync.WaitGroup
+	if !isAbstract && s.cfg.SocketCheckInterval > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ticker := time.NewTicker(s.cfg.SocketCheckInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-runCtx.Done():
+					return
+				case <-ticker.C:
+					if _, statErr := os.Stat(s.cfg.Address); errors.Is(statErr, os.ErrNotExist) {
+						zap.L().Error("Unix socket disappeared; initiating graceful shutdown", zap.String("socket", s.cfg.Address))
+						cancelRun(fmt.Errorf("%w: %w", ErrSocketRemoved, statErr))
+						return
+					}
+				}
+			}
+		}()
+	}
+
+	var serveErr error
+	select {
+	case <-runCtx.Done():
+	case serveErr = <-serveErrCh:
+		if serveErr != nil {
+			cancelRun(serveErr)
+		}
+	}
+
+	gracefulStop(grpcSrv)
+	wg.Wait()
+
+	// Drain serveErrCh if Server stopped via gracefulStop rather than exiting Serve first.
+	if serveErr == nil {
+		select {
+		case err := <-serveErrCh:
+			serveErr = err
+		default:
+		}
+	}
+
+	closeCtx, closeCancel := context.WithTimeout(context.Background(), shutdownGracePeriod)
+	defer closeCancel()
+	if closeErr := s.provider.Close(closeCtx); closeErr != nil {
+		zap.L().Error("Error closing provider", zap.String("provider", s.provider.Name()), zap.Error(closeErr))
+	}
+
+	if cause := context.Cause(runCtx); errors.Is(cause, ErrSocketRemoved) {
+		return cause
+	}
+	if serveErr != nil && !errors.Is(serveErr, grpc.ErrServerStopped) {
+		return serveErr
+	}
+	return nil
+}
+
+func (s *Server) withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if s.cfg.RequestTimeout > 0 {
+		return context.WithTimeout(ctx, s.cfg.RequestTimeout)
+	}
+	return ctx, func() {}
+}
+
+func gracefulStop(srv *grpc.Server) {
+	done := make(chan struct{})
+	go func() {
+		srv.GracefulStop()
+		close(done)
+	}()
+
+	timer := time.NewTimer(shutdownGracePeriod)
+	defer timer.Stop()
+
+	select {
+	case <-done:
+	case <-timer.C:
+		srv.Stop()
+	}
+}

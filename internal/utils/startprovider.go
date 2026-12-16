@@ -2,120 +2,96 @@ package utils
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
-	"errors"
 
+	"github.com/beezy-dev/kleidi/internal/core"
+	"github.com/beezy-dev/kleidi/internal/observability"
 	"github.com/beezy-dev/kleidi/internal/providers"
-	"k8s.io/kms/pkg/service"
+	"github.com/beezy-dev/kleidi/internal/server/kmsv2"
 	"go.uber.org/zap"
 )
 
 const (
-	socketTimeOut = 10 * time.Second
-	socketCheckInterval int = 10
+	defaultSocketTimeout = 10 * time.Second
+	socketCheckInterval  = 10 * time.Second
 )
 
-func StartProvider(addr, provider, providerConfig string, debug bool) {
+// RunConfig configures provider selection, gRPC transport, and observability endpoints.
+type RunConfig struct {
+	ListenAddr  string
+	SocketMode  os.FileMode
+	Provider    string
+	ConfigFile  string
+	MetricsAddr string
+	Debug       bool
+}
 
+// BuildProvider instantiates the requested core.Provider implementation.
+func BuildProvider(provider, configFile string) (core.Provider, error) {
 	switch provider {
 	case "softhsm":
-		startSofthsm(addr, provider, providerConfig, debug)
+		return providers.NewPKCS11RemoteService(configFile, "kleidi-kms-plugin")
 	case "hvault":
-		startHvault(addr, provider, providerConfig, debug)
+		return providers.NewVaultClientRemoteService(configFile)
 	case "tpm":
-		startTpm(addr, provider, providerConfig, debug)
+		return nil, fmt.Errorf("provider %q is not yet implemented (scheduled for v2 Phase 2)", provider)
+	default:
+		return nil, fmt.Errorf("unsupported provider %q", provider)
 	}
 }
 
-func startSofthsm(addr, provider, providerConfig string, debug bool) {
+// RunProvider wires tracing, optional metrics, the selected provider, and the unified KMSv2 server.
+func RunProvider(ctx context.Context, cfg RunConfig) error {
+	observability.InitTracing()
+	metrics := observability.NewMetrics()
 
-	remoteKMSService, err := providers.NewPKCS11RemoteService(providerConfig, "kleidi-kms-plugin")
+	if cfg.MetricsAddr != "" {
+		boundAddr, _, err := observability.StartMetricsServer(ctx, cfg.MetricsAddr, metrics.Handler())
+		if err != nil {
+			return err
+		}
+		zap.L().Info("Observability HTTP server listening", zap.String("addr", boundAddr))
+	}
+
+	prov, err := BuildProvider(cfg.Provider, cfg.ConfigFile)
 	if err != nil {
-		zap.L().Fatal("EXIT: remote KMS provider [" + provider + "] failed with error: " + err.Error())
+		return fmt.Errorf("remote KMS provider [%s] failed: %w", cfg.Provider, err)
 	}
-	// catch SIG termination.
-	ctx := withShutdownSignal(context.Background())
-	grpcService := service.NewGRPCService(
-		addr,
-		socketTimeOut,
-		remoteKMSService,
-	)
-	// starting service.
-	go func() {
-		if err := grpcService.ListenAndServe(); err != nil {
-			zap.L().Fatal("EXIT: failed to serve with error: " + err.Error())
-		}
-	}()
 
-	<-ctx.Done()
-	grpcService.Shutdown()
-}
-
-func startHvault(addr, provider, providerConfig string, debug bool) {
-
-	remoteKMSService, err := providers.NewVaultClientRemoteService(providerConfig)
+	srv, err := kmsv2.NewServer(prov, kmsv2.Config{
+		Address:             cfg.ListenAddr,
+		SocketMode:          cfg.SocketMode,
+		RequestTimeout:      defaultSocketTimeout,
+		SocketCheckInterval: socketCheckInterval,
+		Metrics:             metrics,
+	})
 	if err != nil {
-		zap.L().Fatal("EXIT: remote KMS provider [" + provider + "] failed with error: " + err.Error())
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = prov.Close(closeCtx)
+		return err
 	}
 
-	ctx := withShutdownSignal(context.Background())
-	grpcService := service.NewGRPCService(
-		addr,
-		socketTimeOut,
-		remoteKMSService,
+	zap.L().Info("Starting Kleidi KMSv2 server",
+		zap.String("provider", prov.Name()),
+		zap.String("listen", cfg.ListenAddr),
+		zap.Bool("debug", cfg.Debug),
 	)
-	go func() {
-		if err := grpcService.ListenAndServe(); err != nil {
-			zap.L().Fatal("EXIT: failed to serve with error: " + err.Error())
-		}
-	}()
-
-	// periodically check unix socket if it exists
-	// shutdown if it got removed
-	sockCheckDone := make(chan bool)
-	go func(done chan bool, unixSock string) {
-		ticker := time.NewTicker(time.Duration(socketCheckInterval) * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-ticker.C:
-				if _, err := os.Stat(unixSock); errors.Is(err, os.ErrNotExist) {
-					zap.L().Fatal("EXIT: socket removed: " + err.Error())
-				}
-			}
-		}
-	}(sockCheckDone, addr)
-
-	<-ctx.Done()
-	sockCheckDone <- true
-	grpcService.Shutdown()
-
+	return srv.Run(ctx)
 }
 
-func startTpm(addr, provider, providerConfig string, debug bool) {
-
-	zap.L().Info("BETA: flag -provider " + provider + " with -listen " + addr + " and -configfile " + providerConfig + " currently unsafe to be used in production.")
-	providers.TmpPlaceholder()
-
+// StartProvider runs RunProvider under a SIGTERM/SIGINT-managed context.
+func StartProvider(cfg RunConfig) error {
+	ctx, stop := withShutdownSignal(context.Background())
+	defer stop()
+	return RunProvider(ctx, cfg)
 }
 
-// withShutdownSignal returns a copy of the parent context that will close if
-// the process receives termination signals.
-func withShutdownSignal(ctx context.Context) context.Context {
-	signalChan := make(chan os.Signal, 1)
-	signal.Notify(signalChan, syscall.SIGTERM, syscall.SIGINT, os.Interrupt)
-
-	nctx, cancel := context.WithCancel(ctx)
-
-	go func() {
-		<-signalChan
-		cancel()
-	}()
-
-	return nctx
+// withShutdownSignal returns a copy of ctx that cancels on SIGTERM or SIGINT.
+func withShutdownSignal(ctx context.Context) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT, os.Interrupt)
 }

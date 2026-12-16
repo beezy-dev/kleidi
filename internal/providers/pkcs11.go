@@ -10,54 +10,161 @@ import (
 	"context"
 	"crypto/cipher"
 	"crypto/rand"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
 
+	"github.com/beezy-dev/kleidi/internal/core"
 	"github.com/eclipse-keypont/crypto11"
 	"go.uber.org/zap"
 	"k8s.io/kms/pkg/service"
 )
 
-var _ service.Service = &pkcs11RemoteService{}
+var _ core.Provider = &pkcs11RemoteService{}
 
-type pkcs11RemoteService struct {
-	keyID string
-	aead  cipher.AEAD
+type pkcs11KeyConfig struct {
+	ActiveKeyLabel string   `json:"activeKeyLabel"`
+	KeyLabels      []string `json:"keyLabels"`
 }
 
-// NewPKCS11RemoteService creates a new PKCS11 remote service with SoftHSMv2 configuration file and keyID
-func NewPKCS11RemoteService(configFilePath, keyID string) (service.Service, error) {
-	ctx, err := crypto11.ConfigureFromFile(configFilePath)
+type pkcs11RemoteService struct {
+	p11Ctx      *crypto11.Context
+	closeOnce   sync.Once
+	mu          sync.RWMutex
+	activeKeyID string
+	keys        map[string]cipher.AEAD
+	healthCheck func(context.Context) error
+}
+
+// Name returns the provider identifier.
+func (s *pkcs11RemoteService) Name() string {
+	return "softhsm"
+}
+
+// Close releases the underlying PKCS#11 context once.
+func (s *pkcs11RemoteService) Close(context.Context) error {
+	var closeErr error
+	s.closeOnce.Do(func() {
+		if s.p11Ctx != nil {
+			closeErr = s.p11Ctx.Close()
+		}
+	})
+	return closeErr
+}
+
+func parsePKCS11KeyConfig(configFilePath, defaultKeyID string) (string, []string, error) {
+	cleanPath := filepath.Clean(configFilePath)
+	data, err := os.ReadFile(cleanPath) // #nosec G304 -- configFilePath is an operator-supplied CLI flag path
+	if err != nil {
+		return "", nil, fmt.Errorf("failed to read PKCS#11 config file %q: %w", cleanPath, err)
+	}
+
+	var cfg pkcs11KeyConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return "", nil, fmt.Errorf("invalid PKCS#11 JSON config %q: %w", cleanPath, err)
+	}
+
+	activeID := cfg.ActiveKeyLabel
+	if activeID == "" {
+		activeID = defaultKeyID
+	}
+	if activeID == "" {
+		return "", nil, errors.New("/!\\ invalid keyID")
+	}
+
+	seen := map[string]struct{}{activeID: {}}
+	labels := []string{activeID}
+	for _, label := range cfg.KeyLabels {
+		if label == "" {
+			continue
+		}
+		if _, ok := seen[label]; !ok {
+			seen[label] = struct{}{}
+			labels = append(labels, label)
+		}
+	}
+	return activeID, labels, nil
+}
+
+// NewPKCS11RemoteService creates a new PKCS11 core.Provider with SoftHSMv2 configuration and key labels.
+func NewPKCS11RemoteService(configFilePath, keyID string) (core.Provider, error) {
+	activeID, labels, err := parsePKCS11KeyConfig(configFilePath, keyID)
+	if err != nil {
+		return nil, err
+	}
+
+	ctx, err := crypto11.ConfigureFromFile(filepath.Clean(configFilePath))
 	if err != nil {
 		return nil, fmt.Errorf("/!\\ %v", err)
 	}
 
-	if len(keyID) == 0 {
-		return nil, fmt.Errorf("/!\\ invalid keyID")
+	keys := make(map[string]cipher.AEAD, len(labels))
+	for _, label := range labels {
+		key, findErr := ctx.FindKey(nil, []byte(label))
+		if findErr != nil {
+			_ = ctx.Close()
+			return nil, findErr
+		}
+		if key == nil {
+			_ = ctx.Close()
+			return nil, fmt.Errorf("/!\\ key %q not found", label)
+		}
+		aead, gcmErr := key.NewGCM()
+		if gcmErr != nil {
+			_ = ctx.Close()
+			return nil, gcmErr
+		}
+		keys[label] = aead
 	}
 
-	remoteService := &pkcs11RemoteService{
-		keyID: keyID,
+	svc := &pkcs11RemoteService{
+		p11Ctx:      ctx,
+		activeKeyID: activeID,
+		keys:        keys,
 	}
+	svc.healthCheck = svc.probeActiveKey
+	return svc, nil
+}
 
-	key, err := ctx.FindKey(nil, []byte(keyID))
+func (s *pkcs11RemoteService) probeActiveKey(context.Context) error {
+	if s.p11Ctx == nil {
+		return nil
+	}
+	activeID, _ := s.getActiveKey()
+	key, err := s.p11Ctx.FindKey(nil, []byte(activeID))
 	if err != nil {
-		return nil, err
+		return err
 	}
-
 	if key == nil {
-		return nil, fmt.Errorf("/!\\ key not found")
+		return fmt.Errorf("/!\\ active key %q not found", activeID)
 	}
+	return nil
+}
 
-	if remoteService.aead, err = key.NewGCM(); err != nil {
-		return nil, err
-	}
+func (s *pkcs11RemoteService) getActiveKey() (string, cipher.AEAD) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.activeKeyID, s.keys[s.activeKeyID]
+}
 
-	return remoteService, nil
+func (s *pkcs11RemoteService) getKey(id string) (cipher.AEAD, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	aead, ok := s.keys[id]
+	return aead, ok
 }
 
 func (s *pkcs11RemoteService) Encrypt(ctx context.Context, uid string, plaintext []byte) (*service.EncryptResponse, error) {
 	zap.L().Debug("Received encrypt request", zap.String("uid", uid))
-	nonceSize := s.aead.NonceSize()
+	activeID, aead := s.getActiveKey()
+	if aead == nil {
+		return nil, fmt.Errorf("/!\\ active key %q unavailable", activeID)
+	}
+
+	nonceSize := aead.NonceSize()
 	nonce := make([]byte, nonceSize)
 
 	n, err := rand.Read(nonce)
@@ -69,11 +176,11 @@ func (s *pkcs11RemoteService) Encrypt(ctx context.Context, uid string, plaintext
 		return nil, fmt.Errorf("/!\\ unable to read sufficient random bytes")
 	}
 
-	cipherText := s.aead.Seal(nonce, nonce, plaintext, []byte(s.keyID))
+	cipherText := aead.Seal(nonce, nonce, plaintext, []byte(activeID))
 
 	return &service.EncryptResponse{
 		Ciphertext: cipherText,
-		KeyID:      s.keyID,
+		KeyID:      activeID,
 		Annotations: map[string][]byte{
 			annotationKey: []byte("1"),
 		},
@@ -91,24 +198,36 @@ func (s *pkcs11RemoteService) Decrypt(ctx context.Context, uid string, req *serv
 		return nil, fmt.Errorf("/!\\ invalid version in annotations")
 	}
 
-	if req.KeyID != s.keyID {
+	aead, ok := s.getKey(req.KeyID)
+	if !ok || aead == nil {
 		return nil, fmt.Errorf("/!\\ invalid keyID")
 	}
 
-	nonceSize := s.aead.NonceSize()
+	nonceSize := aead.NonceSize()
 
 	data := req.Ciphertext
 	if len(data) < nonceSize {
 		return nil, fmt.Errorf("/!\\ stored data was shorter than the required size")
 	}
 
-	return s.aead.Open(nil, data[:nonceSize], data[nonceSize:], []byte(s.keyID))
+	return aead.Open(nil, data[:nonceSize], data[nonceSize:], []byte(req.KeyID))
 }
 
 func (s *pkcs11RemoteService) Status(ctx context.Context) (*service.StatusResponse, error) {
+	activeID, _ := s.getActiveKey()
+	if s.healthCheck != nil {
+		if err := s.healthCheck(ctx); err != nil {
+			zap.L().Error("PKCS#11 health check failed", zap.Error(err))
+			return &service.StatusResponse{
+				Version: "v2",
+				Healthz: healthNOK,
+				KeyID:   activeID,
+			}, err
+		}
+	}
 	return &service.StatusResponse{
 		Version: "v2",
-		Healthz: "ok",
-		KeyID:   s.keyID,
+		Healthz: healthOK,
+		KeyID:   activeID,
 	}, nil
 }

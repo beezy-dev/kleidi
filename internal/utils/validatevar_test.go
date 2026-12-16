@@ -1,6 +1,9 @@
 package utils
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
 
 func TestValidateListenAddr(t *testing.T) {
 	testCases := []struct {
@@ -88,5 +91,37 @@ func TestValidateConfigfile(t *testing.T) {
 
 	if _, err := ValidateConfigfile(""); err == nil {
 		t.Fatal("expected error for empty config file path, got nil")
+	}
+}
+
+func TestValidateSocketMode(t *testing.T) {
+	for _, tc := range []struct {
+		input     string
+		want      os.FileMode
+		expectErr bool
+	}{
+		{input: "0600", want: 0o600},
+		{input: "600", want: 0o600},
+		{input: "0660", want: 0o660},
+		{input: "", expectErr: true},
+		{input: "0666", expectErr: true},
+		{input: "0777", expectErr: true},
+		{input: "not-octal", expectErr: true},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			got, err := ValidateSocketMode(tc.input)
+			if tc.expectErr {
+				if err == nil {
+					t.Fatalf("expected error for %q, got mode %o", tc.input, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error for %q: %v", tc.input, err)
+			}
+			if got != tc.want {
+				t.Errorf("expected mode %o, got %o", tc.want, got)
+			}
+		})
 	}
 }
