@@ -21,17 +21,21 @@ More here: [Implementation](docs/architecture.md)
 ## Development, Testing & Security Scanning
 
 * Static checks: `make vet` (`go vet ./...`)
+* Static security scan: `make gosec` (`go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 ./...`)
 * Unit tests: `make test` (`go test -race -v ./...`)
 * Binary build (CGO enabled): `CGO_ENABLED=1 GO111MODULE=on go build -o kleidi-kms-plugin ./cmd/kleidi`
 * Container images: `make build` (`./prdContainerBuild.sh`)
 * Vulnerability scan: `make scan` (`grype dir:.`)
+* Automated CI: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (`go vet`, `gosec`, `go test -race`, CGO build, and Grype scans)
 
 # Deployments
 
 * [HashiCorp Vault Implementation](docs/vault.md)
+* [Vault mTLS Static Pod Manifest](configuration/k8s/deploy/vault-static-pod-kleidi-kms.yaml) (for control-plane cold-boot deployments)
 * [SoftHSM Implementation](docs/softhsm.md)
 
 ## Future state  
+* [Kleidi v2 Architecture & Plan](kleidiv2.md)
 * (v)TPM integration (see R&D)
 * AWS/Azure Key Vault integration
 * Delinea/Thycotic integration 

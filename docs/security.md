@@ -34,9 +34,11 @@ If we verify a reported security vulnerability, our policy is:
 
 ## Vulnerability Scanning & Dependency Baseline
 
-The repository is built on Go `1.27.5` and scanned with [Grype](https://github.com/anchore/grype):
+The repository is built on Go `1.27.5` and verified with [Grype](https://github.com/anchore/grype) and [gosec](https://github.com/securego/gosec):
 
 - Source and module scan: `grype dir:.` (`make scan`)
 - Compiled binary scan: `grype file:<path-to-kleidi-kms-plugin>`
+- Static security analysis: `make gosec` (`go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 ./...`, 0 issues)
+- Automated CI checks: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs `go vet`, `gosec`, `go test -race`, CGO build, and Grype scans on pushes and pull requests
 
 All direct and transitive Go module dependencies are maintained at patched versions with zero known CVEs reported by Grype on the repository and compiled binary.

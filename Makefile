@@ -1,12 +1,15 @@
 default: help
 
-.PHONY: help vet test build build-dev scan commit
+.PHONY: help vet gosec test build build-dev scan commit
 
 help: ## show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "%-12s %s\n", $$1, $$2}'
 
 vet: ## run go vet
 	go vet ./...
+
+gosec: ## run gosec static security scan
+	go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 ./...
 
 test: ## run unit tests with race detector
 	go test -race -v ./...

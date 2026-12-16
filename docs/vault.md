@@ -657,3 +657,7 @@ In addition to Kubernetes auth (`"authmethod": "k8s"`), Kleidi supports Vault TL
    - `VAULT_CACERT`
    - `VAULT_CLIENT_CERT`
    - `VAULT_CLIENT_KEY`
+4. For control-plane Static Pod deployments (avoiding cold-boot circular dependencies with `kube-apiserver`), deploy `configuration/k8s/deploy/vault-static-pod-kleidi-kms.yaml` into `/etc/kubernetes/manifests/` with:
+   - `/opt/kleidi/config.json` containing the `"authmethod": "cert"` configuration
+   - `/etc/kleidi/tls` containing `ca.crt`, `client.crt`, and `client.key`
+   - `/tmp/kleidi` mounted for the KMSv2 Unix domain socket
