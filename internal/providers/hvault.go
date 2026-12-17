@@ -7,10 +7,13 @@ package providers
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,7 +21,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/beezy-dev/kleidi/internal/core"
+	"github.com/beezy-dev/kleidi/v2/internal/core"
 	"github.com/hashicorp/vault/api"
 	"go.uber.org/zap"
 	"k8s.io/kms/pkg/service"
@@ -35,11 +38,13 @@ type hvaultRemoteService struct {
 	*api.Client
 	ClientAuthMethod api.AuthMethod
 
-	loginMu  sync.Mutex
-	initOnce sync.Once
-	stopOnce sync.Once
-	stopCh   chan struct{}
-	bgWg     sync.WaitGroup
+	loginMu        sync.Mutex
+	initOnce       sync.Once
+	stopOnce       sync.Once
+	stopCh         chan struct{}
+	bgWg           sync.WaitGroup
+	certReloader   *ReloadableClientCert
+	closeIdleConns func()
 
 	// healthInterval rate-limits the encrypt/decrypt round-trip in Health (written to Vault audit logs).
 	// Zero disables caching.
@@ -47,15 +52,23 @@ type hvaultRemoteService struct {
 	healthMu       sync.Mutex
 	lastHealthOK   time.Time
 
-	keyMu       sync.RWMutex
-	LatestKeyID string
-	Namespace   string `json:"namespace"`
-	Transitkey  string `json:"transitkey"`
-	Vaultrole   string `json:"vaultrole"`
-	Address     string `json:"address"`
-	AuthPath    string `json:"authpath"`
-	TransitPath string `json:"transitpath"`
-	AuthMethod  string `json:"authmethod"`
+	keyMu             sync.RWMutex
+	LatestKeyID       string
+	Namespace         string `json:"namespace"`
+	Transitkey        string `json:"transitkey"`
+	Vaultrole         string `json:"vaultrole"`
+	Address           string `json:"address"`
+	AuthPath          string `json:"authpath"`
+	TransitPath       string `json:"transitpath"`
+	AuthMethod        string `json:"authmethod"`
+	ClientCert        string `json:"clientCert"`
+	ClientKey         string `json:"clientKey"`
+	CACert            string `json:"caCert"`
+	AppRoleRoleID     string `json:"appRoleRoleId"`
+	AppRoleRoleFile   string `json:"appRoleRoleIdFile"`
+	AppRoleRoleEnv    string `json:"appRoleRoleIdEnv"`
+	AppRoleSecretFile string `json:"appRoleSecretIdFile"`
+	AppRoleSecretEnv  string `json:"appRoleSecretIdEnv"`
 }
 
 // Name returns the provider identifier.
@@ -139,8 +152,82 @@ func readConfig(configFilePath string) (*hvaultRemoteService, error) {
 	return vaultService, nil
 }
 
-func setupClient(ctx context.Context, cfg *api.Config, ns string, method string, roleName string, mountPath string) (*api.Client, api.AuthMethod, *api.Secret, error) {
-	authMethod, err := createAuthMethod(method, roleName, mountPath)
+func (s *hvaultRemoteService) authConfig() authConfig {
+	return authConfig{
+		Method:            s.AuthMethod,
+		RoleName:          s.Vaultrole,
+		MountPath:         s.AuthPath,
+		AppRoleRoleID:     s.AppRoleRoleID,
+		AppRoleRoleFile:   s.AppRoleRoleFile,
+		AppRoleRoleEnv:    s.AppRoleRoleEnv,
+		AppRoleSecretFile: s.AppRoleSecretFile,
+		AppRoleSecretEnv:  s.AppRoleSecretEnv,
+	}
+}
+
+func (s *hvaultRemoteService) refreshTLSIfChanged() {
+	if s != nil && s.certReloader != nil && s.certReloader.HasChanged() && s.closeIdleConns != nil {
+		s.closeIdleConns()
+	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func configureVaultTLS(cfg *api.Config, svc *hvaultRemoteService) (*ReloadableClientCert, func(), error) {
+	if cfg == nil || cfg.HttpClient == nil {
+		return nil, nil, nil
+	}
+	transport, ok := cfg.HttpClient.Transport.(*http.Transport)
+	if !ok || transport == nil {
+		return nil, nil, nil
+	}
+
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if transport.TLSClientConfig != nil {
+		tlsCfg = transport.TLSClientConfig.Clone()
+		if tlsCfg.MinVersion < tls.VersionTLS12 {
+			tlsCfg.MinVersion = tls.VersionTLS12
+		}
+	}
+
+	if caPath := strings.TrimSpace(svc.CACert); caPath != "" {
+		pemData, err := os.ReadFile(filepath.Clean(caPath)) // #nosec G304 -- operator-configured Vault CA path
+		if err != nil {
+			return nil, nil, fmt.Errorf("read Vault CA cert %q: %w", caPath, err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pemData) {
+			return nil, nil, fmt.Errorf("parse Vault CA cert %q: invalid PEM", caPath)
+		}
+		tlsCfg.RootCAs = pool
+	}
+
+	certPath := firstNonEmpty(svc.ClientCert, os.Getenv(api.EnvVaultClientCert))
+	keyPath := firstNonEmpty(svc.ClientKey, os.Getenv(api.EnvVaultClientKey))
+	var reloader *ReloadableClientCert
+	if certPath != "" || keyPath != "" {
+		var err error
+		reloader, err = NewReloadableClientCert(certPath, keyPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		tlsCfg.Certificates = nil
+		tlsCfg.GetClientCertificate = reloader.GetClientCertificate
+	}
+
+	transport.TLSClientConfig = tlsCfg
+	return reloader, transport.CloseIdleConnections, nil
+}
+
+func setupClient(ctx context.Context, cfg *api.Config, ns string, authCfg authConfig) (*api.Client, api.AuthMethod, *api.Secret, error) {
+	authMethod, err := createAuthMethod(authCfg)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to create auth method: %w", err)
 	}
@@ -169,6 +256,13 @@ func NewVaultClientRemoteService(ctx context.Context, configFilePath string) (co
 	vaultconfig := api.DefaultConfig()
 	vaultconfig.Address = vaultService.Address
 
+	reloader, closeIdle, err := configureVaultTLS(vaultconfig, vaultService)
+	if err != nil {
+		return nil, err
+	}
+	vaultService.certReloader = reloader
+	vaultService.closeIdleConns = closeIdle
+
 	zap.L().Debug("Config loaded:", zap.String("Vault address", vaultService.Address),
 		zap.String("Transit key name", vaultService.Transitkey),
 		zap.String("Vault role", vaultService.Vaultrole),
@@ -180,9 +274,7 @@ func NewVaultClientRemoteService(ctx context.Context, configFilePath string) (co
 
 	client, authMethod, authInfo, err := setupClient(ctx, vaultconfig,
 		vaultService.Namespace,
-		vaultService.AuthMethod,
-		vaultService.Vaultrole,
-		vaultService.AuthPath)
+		vaultService.authConfig())
 	if err != nil {
 		return nil, err
 	}
@@ -541,6 +633,7 @@ func (s *hvaultRemoteService) relogin(ctx context.Context) (*api.Secret, error) 
 	if s.Client == nil || s.ClientAuthMethod == nil {
 		return nil, errors.New("vault auth method not configured")
 	}
+	s.refreshTLSIfChanged()
 	authInfo, err := s.Client.Auth().Login(ctx, s.ClientAuthMethod)
 	if err != nil {
 		return nil, err
@@ -645,6 +738,7 @@ func retryVaultOp[T any](s *hvaultRemoteService, ctx context.Context, amount int
 	// Retries operation f() "amount", times, with "sleepTime" in between them.
 	// If operation cannot be performed due to e.g. expired login, try to login in again and retry.
 	// Applicable wherever read/write call to Vault is performed.
+	s.refreshTLSIfChanged()
 	for i := 0; i < amount; i++ {
 		select {
 		case <-ctx.Done():

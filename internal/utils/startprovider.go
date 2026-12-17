@@ -8,11 +8,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/beezy-dev/kleidi/internal/core"
-	"github.com/beezy-dev/kleidi/internal/observability"
-	"github.com/beezy-dev/kleidi/internal/providers"
-	tpm2provider "github.com/beezy-dev/kleidi/internal/providers/tpm2"
-	"github.com/beezy-dev/kleidi/internal/server/kmsv2"
+	"github.com/beezy-dev/kleidi/v2/internal/core"
+	"github.com/beezy-dev/kleidi/v2/internal/observability"
+	"github.com/beezy-dev/kleidi/v2/internal/providers"
+	tpm2provider "github.com/beezy-dev/kleidi/v2/internal/providers/tpm2"
+	"github.com/beezy-dev/kleidi/v2/internal/server/kmsv2"
 	"go.uber.org/zap"
 )
 
@@ -25,6 +25,7 @@ const (
 type RunConfig struct {
 	ListenAddr  string
 	SocketMode  os.FileMode
+	Mode        string
 	Provider    string
 	ConfigFile  string
 	MetricsAddr string
@@ -61,6 +62,7 @@ func RunProvider(ctx context.Context, cfg RunConfig) error {
 		RequestTimeout:      defaultSocketTimeout,
 		SocketCheckInterval: socketCheckInterval,
 		Metrics:             metrics,
+		Mode:                cfg.Mode,
 	})
 	if err != nil {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -90,7 +92,8 @@ func RunProvider(ctx context.Context, cfg RunConfig) error {
 		zap.L().Info("Observability HTTP server listening", zap.String("addr", boundAddr))
 	}
 
-	zap.L().Info("Starting Kleidi KMSv2 server",
+	zap.L().Info("Starting Kleidi gRPC server",
+		zap.String("mode", cfg.Mode),
 		zap.String("provider", prov.Name()),
 		zap.String("listen", cfg.ListenAddr),
 		zap.Bool("debug", cfg.Debug),

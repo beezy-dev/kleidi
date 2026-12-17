@@ -76,3 +76,13 @@ func ValidateSocketMode(mode string) (os.FileMode, error) {
 	}
 	return fm, nil
 }
+
+// ValidateMode checks that the daemon server mode is one of kmsv2, standalone, or both.
+func ValidateMode(mode string) (string, error) {
+	validModes := []string{"kmsv2", "standalone", "both"}
+	if !slices.Contains(validModes, mode) {
+		return mode, fmt.Errorf("/!\\ flag -mode %q is not supported; valid options: %v", mode, validModes)
+	}
+	zap.L().Info("INFO: flag -mode set to " + mode)
+	return mode, nil
+}

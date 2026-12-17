@@ -125,3 +125,24 @@ func TestValidateSocketMode(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateMode(t *testing.T) {
+	for _, valid := range []string{"kmsv2", "standalone", "both"} {
+		t.Run("valid_"+valid, func(t *testing.T) {
+			got, err := ValidateMode(valid)
+			if err != nil {
+				t.Fatalf("unexpected error for %q: %v", valid, err)
+			}
+			if got != valid {
+				t.Errorf("expected %q, got %q", valid, got)
+			}
+		})
+	}
+	for _, invalid := range []string{"", "rest", "v1"} {
+		t.Run("invalid_"+invalid, func(t *testing.T) {
+			if _, err := ValidateMode(invalid); err == nil {
+				t.Fatalf("expected error for invalid mode %q", invalid)
+			}
+		})
+	}
+}

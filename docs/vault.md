@@ -657,7 +657,32 @@ In addition to Kubernetes auth (`"authmethod": "k8s"`), Kleidi supports Vault TL
    - `VAULT_CACERT`
    - `VAULT_CLIENT_CERT`
    - `VAULT_CLIENT_KEY`
-4. For control-plane Static Pod deployments (avoiding cold-boot circular dependencies with `kube-apiserver`), deploy `configuration/k8s/deploy/vault-static-pod-kleidi-kms.yaml` into `/etc/kubernetes/manifests/` with:
+4. For control-plane Static Pod deployments (avoiding cold-boot circular dependencies with `kube-apiserver`), deploy `configuration/k8s/deploy/vault-static-pod-kleidi-kms.yaml` (or the hardened non-root manifest `deploy/k8s/vault-static-pod.yaml`) into `/etc/kubernetes/manifests/` with:
    - `/opt/kleidi/config.json` containing the `"authmethod": "cert"` configuration
    - `/etc/kleidi/tls` containing `ca.crt`, `client.crt`, and `client.key`
    - `/tmp/kleidi` mounted for the KMSv2 Unix domain socket
+
+### Dynamic TLS Client Certificate Reload
+
+Kleidi (`v2.0+`) monitors the client certificate and key paths configured via `VAULT_CLIENT_CERT`/`VAULT_CLIENT_KEY` or the JSON config keys `clientCert`/`clientKey` (plus optional `caCert`). When the files are rotated on disk by cert-manager or external PKI agents, Kleidi closes idle Vault HTTP keep-alive connections and presents the updated keypair on the next TLS handshake without restarting the daemon or dropping sockets.
+
+## AppRole Authentication (`"authmethod": "approle"`)
+
+For non-Kubernetes hosts and `systemd` services where TLS cert-auth is unavailable, configure Vault AppRole authentication (see [configuration/kleidi/vault-approle-config.json](../configuration/kleidi/vault-approle-config.json)):
+
+```json
+{
+  "transitkey": "kleidi",
+  "address": "https://127.0.0.1:8200",
+  "transitpath": "transit",
+  "authmethod": "approle",
+  "authpath": "approle",
+  "caCert": "/etc/kleidi/tls/ca.crt",
+  "appRoleRoleIdFile": "/etc/kleidi/vault/role_id",
+  "appRoleSecretIdFile": "/etc/kleidi/vault/secret_id"
+}
+```
+
+Credential resolution order on every login/re-authentication:
+- `role_id`: `appRoleRoleIdFile` -> env var named by `appRoleRoleIdEnv` -> `VAULT_APPROLE_ROLE_ID` -> inline `appRoleRoleId`.
+- `secret_id` (optional for CIDR-bound roles): `appRoleSecretIdFile` -> env var named by `appRoleSecretIdEnv` -> `VAULT_APPROLE_SECRET_ID`.

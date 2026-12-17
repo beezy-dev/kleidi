@@ -35,7 +35,7 @@ while idx < n:
     if not mod:
         continue
     path = mod.get("Path", "")
-    if not path or path == "github.com/beezy-dev/kleidi":
+    if not path or path in ("github.com/beezy-dev/kleidi", "github.com/beezy-dev/kleidi/v2"):
         continue
     modules[path] = {
         "path": path,

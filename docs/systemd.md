@@ -125,6 +125,8 @@ Pure-Go binaries (`CGO_ENABLED=0`) intentionally return `softhsm/pkcs11 provider
 
 ---
 
+See [docs/standalone.md](standalone.md) for setting `-mode=standalone` or `-mode=both` via `KLEIDI_EXTRA_ARGS` and using `kleidi-kms-plugin status|encrypt|decrypt`.
+
 ## Troubleshooting
 
 ```bash

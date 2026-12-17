@@ -321,11 +321,11 @@ deploy/
 - Extended [.github/workflows/ci.yml](.github/workflows/ci.yml) and added [.github/workflows/release.yml](.github/workflows/release.yml): multi-arch (`amd64`/`arm64`) OCI images, `syft` SPDX SBOM, keyless OIDC Cosign signing, `ubuntu-latest` `systemd` + `swtpm` `.deb` verification, and Grype container scans.
 - **QA Gate:** `grype docker-archive:` reports 0 Critical/High fixed CVEs across all OCI images; `CGO_ENABLED=0` + `CGO_ENABLED=1` builds, `.deb`/`.rpm`/`.tar.gz` packaging, pure-Go TPM 2.0 distroless container, `sd_notify`, and K8s KMSv2 E2E all pass cleanly.
 
-#### Phase 4 — Standalone Linux Mode & `v2.0 GA` (`v2/phase-4-standalone-linux`, ~2–3 weeks)
-- Implement the standalone Linux API adapter (ADR-1) and CLI subcommands (`kleidi encrypt`/`decrypt`) across `tpm2`, `hvault`, and `pkcs11` backends.
-- Add Vault dynamic TLS client cert reload (`GetClientCertificate`) and optional AppRole auth.
-- Bump `go.mod` module path to `github.com/beezy-dev/kleidi/v2`, finalize docs/migration guides, and cut `v2.0.0`.
-- **QA Gate:** Full Kubernetes `v1.37+` KMSv2 regression suite + standalone Linux CLI/daemon + TPM 2.0 E2E pass cleanly.
+#### Phase 4 — Standalone Linux Mode & `v2.0 GA` (`v2/phase-4-standalone-linux`, **Implemented**)
+- Added the standalone Linux gRPC API ([api/crypto/v1/crypto.proto](api/crypto/v1/crypto.proto), `kleidi.crypto.v1.CryptoService`), [internal/server/crypto/server.go](internal/server/crypto/server.go), selectable daemon modes (`-mode=kmsv2|standalone|both`), and CLI subcommands (`status`, `encrypt`, `decrypt` in [internal/utils/crypto_cmd.go](internal/utils/crypto_cmd.go)) supporting daemon Unix socket and direct provider modes across `tpm2`, `hvault`, and `softhsm`.
+- Added Vault dynamic TLS client certificate reload ([internal/providers/tls_reload.go](internal/providers/tls_reload.go), `GetClientCertificate` + idle connection closing) and optional AppRole auth (`"authmethod": "approle"` in [internal/providers/hauthprovider.go](internal/providers/hauthprovider.go)).
+- Bumped `go.mod` module path to `github.com/beezy-dev/kleidi/v2`, added [docs/standalone.md](docs/standalone.md), [docs/migration-v2.md](docs/migration-v2.md), and [configuration/kleidi/vault-approle-config.json](configuration/kleidi/vault-approle-config.json), and updated [scripts/generate-notice.sh](scripts/generate-notice.sh).
+- **QA Gate:** Full 8-phase E2E QA (`make qa`), `CGO_ENABLED=0` & `-race` tests, `gosec` (`Issues: 0`), `grype`, Kubernetes `v1.37.0` KMSv2 regression, standalone Linux CLI/daemon, Vault AppRole & live mTLS cert rotation all pass cleanly.
 
 #### Phase 5 — Ecosystem Extensions (`v2.1+`, future)
 - Cloud KMS backends (AWS KMS, Azure Key Vault, GCP KMS) and Delinea integration.

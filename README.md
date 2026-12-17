@@ -12,9 +12,10 @@ The Kubernetes API server will encrypt plaintext data with a data key, request k
 Reading the payload will require access to the third-party provider via Kleidi.
 
 ## Current state
-* KMSv2 (`k8s.io/kms` `v0.37.4`) with Kubernetes 1.29 and onwards (tested up to `v1.37.0`), built on Go `1.27.5`.
-* PKCS#11 interface to [SoftHSM](https://www.opendnssec.org/softhsm/) via `github.com/eclipse-keypont/crypto11` (`v1.6.8`) deployed on the control plane nodes.
-* HashiCorp Vault Community/Enterprise integration (`github.com/hashicorp/vault/api` `v1.23.0`) supporting Kubernetes auth, mTLS Certificate auth, automatic token renewal, and transit key rotation.
+* KMSv2 (`k8s.io/kms` `v0.37.4`) with Kubernetes 1.29 and onwards (tested up to `v1.37.0`), plus Standalone Linux gRPC (`kleidi.crypto.v1`) and CLI `status`/`encrypt`/`decrypt` (`github.com/beezy-dev/kleidi/v2`), built on Go `1.27.5`.
+* **TPM 2.0 primary provider** (`github.com/google/go-tpm`, pure Go `CGO_ENABLED=0`) with `/dev/tpmrm0`, versioned sealed KEKs, `TPM2_Duplicate`/`TPM2_Import` HA cluster distribution, and offline DR escrow.
+* PKCS#11 interface to [SoftHSM](https://www.opendnssec.org/softhsm/) via `github.com/eclipse-keypont/crypto11` (`v1.6.8`) with multi-key rotation and round-trip health probes.
+* HashiCorp Vault Community/Enterprise integration (`github.com/hashicorp/vault/api` `v1.23.0`) supporting Kubernetes auth, mTLS Certificate auth with dynamic client cert reload, AppRole auth, background `LifetimeWatcher` renewal, and transit key rotation.
 
 More here: [Implementation](docs/architecture.md)
 
@@ -35,6 +36,8 @@ More here: [Implementation](docs/architecture.md)
 # Deployments
 
 * [`systemd` & Linux Packaging (`.deb` / `.rpm` / Immutable OS)](docs/systemd.md) & [deploy/systemd/](deploy/systemd/)
+* [Standalone Linux Mode & CLI (`kleidi.crypto.v1`)](docs/standalone.md)
+* [Migrating from `v1.3.x` to `v2.0.0`](docs/migration-v2.md)
 * [TPM 2.0 Primary Provider](docs/tpm2.md) & [Vault/HSM Replacement Evaluation](docs/tpm2-evaluation.md)
 * [Hardened Non-Root Static Pod Manifests](deploy/k8s/)
 * [HashiCorp Vault Implementation](docs/vault.md)

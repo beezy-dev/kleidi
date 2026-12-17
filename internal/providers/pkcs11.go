@@ -20,7 +20,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/beezy-dev/kleidi/internal/core"
+	"github.com/beezy-dev/kleidi/v2/internal/core"
 	"github.com/eclipse-keypont/crypto11"
 	"go.uber.org/zap"
 	"k8s.io/kms/pkg/service"
