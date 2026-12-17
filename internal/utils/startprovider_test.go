@@ -54,3 +54,21 @@ func TestWithShutdownSignalCancel(t *testing.T) {
 		t.Fatal("expected context from withShutdownSignal to close on stop()")
 	}
 }
+
+func TestRunTPMSubcommandValidation(t *testing.T) {
+	if err := RunTPMSubcommand(nil); err == nil || !strings.Contains(err.Error(), "usage:") {
+		t.Fatalf("expected usage error for empty subcommand, got %v", err)
+	}
+	if err := RunTPMSubcommand([]string{"unknown"}); err == nil || !strings.Contains(err.Error(), "unknown tpm subcommand") {
+		t.Fatalf("expected unknown subcommand error, got %v", err)
+	}
+	if err := RunTPMSubcommand([]string{"wrap-for-node"}); err == nil || !strings.Contains(err.Error(), "-target-srk") {
+		t.Fatalf("expected missing -target-srk error, got %v", err)
+	}
+	if err := RunTPMSubcommand([]string{"import-bundle"}); err == nil || !strings.Contains(err.Error(), "-in") {
+		t.Fatalf("expected missing -in error, got %v", err)
+	}
+	if err := RunTPMSubcommand([]string{"escrow-recover"}); err == nil || !strings.Contains(err.Error(), "-in") {
+		t.Fatalf("expected missing -in error, got %v", err)
+	}
+}

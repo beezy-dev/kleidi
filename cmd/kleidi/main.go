@@ -25,7 +25,7 @@ func main() {
 		zapLog = logger.CreateLogger(false)
 		defer func() { _ = zapLog.Sync() }()
 		zap.ReplaceGlobals(zapLog)
-		if err := runTPMSubcommand(os.Args[2:]); err != nil {
+		if err := utils.RunTPMSubcommand(os.Args[2:]); err != nil {
 			zap.L().Fatal("EXIT: tpm command failed: " + err.Error())
 		}
 		return

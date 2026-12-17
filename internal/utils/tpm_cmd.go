@@ -1,4 +1,4 @@
-package main
+package utils
 
 import (
 	"context"
@@ -10,7 +10,8 @@ import (
 	tpm2provider "github.com/beezy-dev/kleidi/internal/providers/tpm2"
 )
 
-func runTPMSubcommand(args []string) error {
+// RunTPMSubcommand executes operational TPM 2.0 CLI subcommands (`kleidi tpm ...`).
+func RunTPMSubcommand(args []string) error {
 	if len(args) == 0 {
 		return errors.New("usage: kleidi tpm <init|rotate|export-srk|wrap-for-node|import-bundle|escrow-export|escrow-recover> [flags]")
 	}
