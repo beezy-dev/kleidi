@@ -1,6 +1,6 @@
 default: help
 
-.PHONY: help vet gosec test build build-dev scan commit
+.PHONY: help vet gosec test build build-dev scan notice notice-check qa commit
 
 help: ## show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "%-12s %s\n", $$1, $$2}'
@@ -22,6 +22,15 @@ build-dev: ## dev container build
 
 scan: ## vulnerability scan with grype
 	grype dir:.
+
+notice: ## generate NOTICE file from compiled Go dependencies
+	./scripts/generate-notice.sh
+
+notice-check: ## verify NOTICE file is up to date
+	./scripts/generate-notice.sh --check
+
+qa: ## run repeatable end-to-end QA suite
+	./scripts/qa/run-e2e-qa.sh
 
 commit: ## quick commit
 	git add --all . && git commit -m "makefile commit"

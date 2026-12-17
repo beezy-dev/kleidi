@@ -7,6 +7,9 @@ on:
       - "release-*"
       - "dev/*"
       - "feat/*"
+      - "v2/*"
+    tags:
+      - "v*"
   pull_request:
 
 permissions:
@@ -23,6 +26,9 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+
+      - name: Download Go modules and verify NOTICE
+        run: go mod download && ./scripts/generate-notice.sh --check
 
       - name: Run go vet
         run: go vet ./...
@@ -49,3 +55,27 @@ jobs:
           path: "/tmp/kleidi-bin"
           fail-build: true
           severity-cutoff: high
+
+      - name: Generate repository SBOM (SPDX JSON)
+        uses: anchore/sbom-action@v0
+        with:
+          path: "."
+          format: "spdx-json"
+          output-file: "kleidi-repo.spdx.json"
+          upload-artifact: true
+
+      - name: Generate compiled binary SBOM (SPDX JSON)
+        uses: anchore/sbom-action@v0
+        with:
+          path: "/tmp/kleidi-bin"
+          format: "spdx-json"
+          output-file: "kleidi-binary.spdx.json"
+          upload-artifact: true
+
+      - name: Generate repository SBOM (CycloneDX JSON)
+        uses: anchore/sbom-action@v0
+        with:
+          path: "."
+          format: "cyclonedx-json"
+          output-file: "kleidi-repo.cdx.json"
+          upload-artifact: true

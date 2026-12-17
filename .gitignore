@@ -19,3 +19,7 @@
 
 # Go workspace file
 go.work
+
+# Generated local SBOM outputs
+*.spdx.json
+*.cdx.json
