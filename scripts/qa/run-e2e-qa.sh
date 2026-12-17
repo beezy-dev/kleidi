@@ -8,7 +8,7 @@ COMMIT_SHORT="$(git rev-parse --short HEAD)"
 COMMIT_FULL="$(git rev-parse HEAD)"
 BRANCH="$(git branch --show-current || echo detached)"
 QA_DATE="$(date -u '+%Y-%m-%d')"
-REPORT_FILE="$ROOT_DIR/qa-${COMMIT_SHORT}.md"
+REPORT_FILE="$ROOT_DIR/docs/qa/qa-${COMMIT_SHORT}.md"
 WORKDIR="$(mktemp -d /tmp/kleidi-qa.XXXXXX)"
 
 CONTAINERS=(
@@ -167,8 +167,8 @@ echo "$HSM_FULL_OUT"
 HSM_METRICS_OUT="$(curl -sf http://127.0.0.1:19091/metrics)"
 HSM_HEALTHZ_OUT="$(curl -sf http://127.0.0.1:19091/healthz | tr -d '\n')"
 echo "$HSM_METRICS_OUT" | grep -q 'kleidi_kms_requests_total'
-echo "$HSM_METRICS_OUT" | grep -q 'kleidi_kms_provider_healthy{provider="softhsm"} 1'
-echo "$HSM_METRICS_OUT" | grep -q 'kleidi_kms_active_key_info{key_id="kleidi-kms-plugin",provider="softhsm"} 1'
+echo "$HSM_METRICS_OUT" | grep -q 'kleidi_kms_provider_healthy{provider="pkcs11"} 1'
+echo "$HSM_METRICS_OUT" | grep -q 'kleidi_kms_active_key_info{key_id="kleidi-kms-plugin",provider="pkcs11"} 1'
 [[ "$HSM_HEALTHZ_OUT" == "ok" ]]
 
 HSM_LOG_UID="$(podman logs kleidi-hsm-qa 2>&1 | grep -m 1 'qa-enc-small-string' || true)"

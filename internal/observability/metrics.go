@@ -11,6 +11,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"go.uber.org/zap"
 )
 
 // Metrics holds Kleidi's Prometheus collectors on an isolated registry.
@@ -118,16 +119,49 @@ func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{})
 }
 
+// HealthFunc reports backend health for /healthz; a nil error means healthy.
+type HealthFunc func(ctx context.Context) error
+
+// isLoopbackAddr reports whether a host:port listen address is bound only to loopback.
+func isLoopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 // StartMetricsServer binds addr and serves /metrics and /healthz until ctx cancels or shutdown is called.
-func StartMetricsServer(ctx context.Context, addr string, metricsHandler http.Handler) (string, func(context.Context) error, error) {
+// /healthz returns 200 when health is nil or returns nil, and 503 otherwise. The endpoints are
+// unauthenticated, so a warning is logged when addr is not loopback-only.
+func StartMetricsServer(ctx context.Context, addr string, metricsHandler http.Handler, health HealthFunc) (string, func(context.Context) error, error) {
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
 	if err != nil {
 		return "", nil, fmt.Errorf("listen metrics %q: %w", addr, err)
 	}
 
+	if !isLoopbackAddr(addr) {
+		zap.L().Warn("Metrics endpoint is unauthenticated and not bound to loopback; restrict access at the network level",
+			zap.String("addr", addr))
+	}
+
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", metricsHandler)
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		if health != nil {
+			hctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			defer cancel()
+			if err := health(hctx); err != nil {
+				zap.L().Warn("healthz: backend unhealthy", zap.Error(err))
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte("unhealthy\n"))
+				return
+			}
+		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok\n"))
 	})
@@ -139,7 +173,7 @@ func StartMetricsServer(ctx context.Context, addr string, metricsHandler http.Ha
 
 	go func() {
 		if serveErr := srv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-			_ = serveErr
+			zap.L().Error("Metrics HTTP server stopped unexpectedly", zap.Error(serveErr))
 		}
 	}()
 

@@ -7,6 +7,7 @@ Apache 2.0 License
 package providers
 
 import (
+	"bytes"
 	"context"
 	"crypto/cipher"
 	"crypto/rand"
@@ -33,6 +34,8 @@ type pkcs11KeyConfig struct {
 type pkcs11RemoteService struct {
 	p11Ctx      *crypto11.Context
 	closeOnce   sync.Once
+	closeDone   chan struct{}
+	closeErr    error
 	mu          sync.RWMutex
 	activeKeyID string
 	keys        map[string]cipher.AEAD
@@ -41,20 +44,32 @@ type pkcs11RemoteService struct {
 
 // Name returns the provider identifier.
 func (s *pkcs11RemoteService) Name() string {
-	return "softhsm"
+	return "pkcs11"
 }
 
-// Close releases the underlying PKCS#11 context once.
-func (s *pkcs11RemoteService) Close(context.Context) error {
-	var closeErr error
+// Close releases the underlying PKCS#11 context once. It returns early with the
+// context error if the HSM does not release within ctx; the release then continues
+// in the background.
+func (s *pkcs11RemoteService) Close(ctx context.Context) error {
 	s.closeOnce.Do(func() {
-		if s.p11Ctx != nil {
-			closeErr = s.p11Ctx.Close()
-		}
+		s.closeDone = make(chan struct{})
+		go func() {
+			defer close(s.closeDone)
+			if s.p11Ctx != nil {
+				s.closeErr = s.p11Ctx.Close()
+			}
+		}()
 	})
-	return closeErr
+	select {
+	case <-s.closeDone:
+		return s.closeErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
+// parsePKCS11KeyConfig reads the Kleidi-specific keys (activeKeyLabel, keyLabels) from the
+// same JSON file that crypto11.ConfigureFromFile consumes; crypto11 ignores unknown fields.
 func parsePKCS11KeyConfig(configFilePath, defaultKeyID string) (string, []string, error) {
 	cleanPath := filepath.Clean(configFilePath)
 	data, err := os.ReadFile(cleanPath) // #nosec G304 -- configFilePath is an operator-supplied CLI flag path
@@ -129,17 +144,25 @@ func NewPKCS11RemoteService(configFilePath, keyID string) (core.Provider, error)
 	return svc, nil
 }
 
+// probeActiveKey verifies the HSM is reachable and the active key usable by
+// performing a real AEAD seal/open round-trip on the active key.
 func (s *pkcs11RemoteService) probeActiveKey(context.Context) error {
-	if s.p11Ctx == nil {
-		return nil
+	activeID, aead := s.getActiveKey()
+	if aead == nil {
+		return fmt.Errorf("/!\\ active key %q unavailable", activeID)
 	}
-	activeID, _ := s.getActiveKey()
-	key, err := s.p11Ctx.FindKey(nil, []byte(activeID))
-	if err != nil {
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
 		return err
 	}
-	if key == nil {
-		return fmt.Errorf("/!\\ active key %q not found", activeID)
+	probe := []byte(healthy)
+	sealed := aead.Seal(nil, nonce, probe, []byte(activeID))
+	opened, err := aead.Open(nil, nonce, sealed, []byte(activeID))
+	if err != nil {
+		return fmt.Errorf("/!\\ active key %q round-trip failed: %w", activeID, err)
+	}
+	if !bytes.Equal(opened, probe) {
+		return fmt.Errorf("/!\\ active key %q round-trip mismatch", activeID)
 	}
 	return nil
 }
@@ -210,7 +233,12 @@ func (s *pkcs11RemoteService) Decrypt(ctx context.Context, uid string, req *serv
 		return nil, fmt.Errorf("/!\\ stored data was shorter than the required size")
 	}
 
-	return aead.Open(nil, data[:nonceSize], data[nonceSize:], []byte(req.KeyID))
+	plaintext, err := aead.Open(nil, data[:nonceSize], data[nonceSize:], []byte(req.KeyID))
+	if err != nil {
+		zap.L().Error("PKCS#11 decrypt failed", zap.String("uid", uid), zap.String("keyID", req.KeyID), zap.Error(err))
+		return nil, errors.New("/!\\ decryption failed")
+	}
+	return plaintext, nil
 }
 
 func (s *pkcs11RemoteService) Status(ctx context.Context) (*service.StatusResponse, error) {

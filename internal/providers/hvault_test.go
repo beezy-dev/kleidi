@@ -504,3 +504,35 @@ func TestHVaultNonFatalInvalidTokenAndTokenWatcherClose(t *testing.T) {
 		t.Fatalf("second Close should be idempotent, got %v", err)
 	}
 }
+
+func TestIsRetryableVaultErr(t *testing.T) {
+	mk := func(code string) error {
+		return WrapVaultError("Error making API request.\n\nURL: GET http://v/v1/x\nCode: " + code + ". Errors:\n\n* boom")
+	}
+	for code, want := range map[string]bool{"400": false, "404": false, "403": false, "429": true, "500": true, "503": true} {
+		if got := isRetryableVaultErr(mk(code)); got != want {
+			t.Errorf("code %s: expected retryable=%v, got %v", code, want, got)
+		}
+	}
+	if !isRetryableVaultErr(errors.New("dial tcp: connection refused")) {
+		t.Error("network errors should be retryable")
+	}
+}
+
+func TestRetryVaultOpStopsOnClientError(t *testing.T) {
+	svc, _ := newMockVaultService(t, 250)
+	var calls int
+	_, err := retryVaultOp(svc, context.Background(), 3, time.Millisecond, func() (string, error) {
+		calls++
+		return "", errors.New("Error making API request.\n\nURL: GET http://v/v1/x\nCode: 404. Errors:\n\n* not found")
+	})
+	if err == nil || calls != 1 {
+		t.Fatalf("expected 1 attempt and an error, got calls=%d err=%v", calls, err)
+	}
+}
+
+func TestFormatVaultValueLargeFloat(t *testing.T) {
+	if got := formatVaultValue(float64(12345678901234)); got != "12345678901234" {
+		t.Errorf("unexpected format: %q", got)
+	}
+}

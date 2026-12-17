@@ -89,11 +89,19 @@ func (s *Server) Status(ctx context.Context, _ *kmsapi.StatusRequest) (*kmsapi.S
 	if resp == nil {
 		return nil, err
 	}
+	// gRPC drops the response body when an error is returned, so an unhealthy
+	// backend is reported to kube-apiserver via Healthz != "ok" with a nil error.
+	if err != nil {
+		zap.L().Error("Provider status check failed", zap.String("provider", s.provider.Name()), zap.Error(err))
+		if resp.Healthz == "" || resp.Healthz == "ok" {
+			resp.Healthz = "nok"
+		}
+	}
 	return &kmsapi.StatusResponse{
 		Version: resp.Version,
 		Healthz: resp.Healthz,
 		KeyId:   resp.KeyID,
-	}, err
+	}, nil
 }
 
 // Encrypt handles KMSv2 Encrypt RPCs and records Prometheus metrics.
@@ -107,10 +115,8 @@ func (s *Server) Encrypt(ctx context.Context, req *kmsapi.EncryptRequest) (*kmsa
 
 	if s.cfg.Metrics != nil {
 		name := s.provider.Name()
+		// The active-key gauge is owned by Status to avoid flip-flopping during rotation.
 		s.cfg.Metrics.RecordRequest(name, "encrypt", duration, err)
-		if resp != nil && resp.KeyID != "" {
-			s.cfg.Metrics.SetActiveKeyID(name, resp.KeyID)
-		}
 	}
 
 	if err != nil {

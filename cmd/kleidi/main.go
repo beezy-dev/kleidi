@@ -8,7 +8,6 @@ package main
 
 import (
 	"flag"
-	"os"
 
 	"github.com/beezy-dev/kleidi/internal/logger"
 	"github.com/beezy-dev/kleidi/internal/utils"
@@ -40,7 +39,7 @@ func main() {
 
 	addr, err := utils.ValidateListenAddr(*listenAddr)
 	if err != nil {
-		zap.L().Fatal("EXIT: flag -listen set to" + *listenAddr + " failed with error: " + err.Error())
+		zap.L().Fatal("EXIT: flag -listen set to " + *listenAddr + " failed with error: " + err.Error())
 	}
 
 	socketMode, err := utils.ValidateSocketMode(*socketModeFlag)
@@ -48,9 +47,7 @@ func main() {
 		zap.L().Fatal("EXIT: flag -socket-mode failed with error: " + err.Error())
 	}
 
-	if cleanup := os.Remove(addr); cleanup != nil && !os.IsNotExist(cleanup) {
-		zap.L().Fatal("EXIT: unable to delete existing socket file " + addr + " from directory!")
-	}
+	// Stale socket cleanup is handled by the server on startup (kmsv2.Server.Run).
 
 	provider, err := utils.ValidateProvider(*providerService)
 	if err != nil {

@@ -31,12 +31,12 @@ type RunConfig struct {
 }
 
 // BuildProvider instantiates the requested core.Provider implementation.
-func BuildProvider(provider, configFile string) (core.Provider, error) {
+func BuildProvider(ctx context.Context, provider, configFile string) (core.Provider, error) {
 	switch provider {
 	case "softhsm":
 		return providers.NewPKCS11RemoteService(configFile, "kleidi-kms-plugin")
 	case "hvault":
-		return providers.NewVaultClientRemoteService(configFile)
+		return providers.NewVaultClientRemoteService(ctx, configFile)
 	case "tpm":
 		return nil, fmt.Errorf("provider %q is not yet implemented (scheduled for v2 Phase 2)", provider)
 	default:
@@ -49,15 +49,7 @@ func RunProvider(ctx context.Context, cfg RunConfig) error {
 	observability.InitTracing()
 	metrics := observability.NewMetrics()
 
-	if cfg.MetricsAddr != "" {
-		boundAddr, _, err := observability.StartMetricsServer(ctx, cfg.MetricsAddr, metrics.Handler())
-		if err != nil {
-			return err
-		}
-		zap.L().Info("Observability HTTP server listening", zap.String("addr", boundAddr))
-	}
-
-	prov, err := BuildProvider(cfg.Provider, cfg.ConfigFile)
+	prov, err := BuildProvider(ctx, cfg.Provider, cfg.ConfigFile)
 	if err != nil {
 		return fmt.Errorf("remote KMS provider [%s] failed: %w", cfg.Provider, err)
 	}
@@ -74,6 +66,27 @@ func RunProvider(ctx context.Context, cfg RunConfig) error {
 		defer cancel()
 		_ = prov.Close(closeCtx)
 		return err
+	}
+
+	if cfg.MetricsAddr != "" {
+		health := func(hctx context.Context) error {
+			resp, err := prov.Status(hctx)
+			if err != nil {
+				return err
+			}
+			if resp == nil || resp.Healthz != "ok" {
+				return fmt.Errorf("provider %s reports unhealthy status", prov.Name())
+			}
+			return nil
+		}
+		boundAddr, _, err := observability.StartMetricsServer(ctx, cfg.MetricsAddr, metrics.Handler(), health)
+		if err != nil {
+			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = prov.Close(closeCtx)
+			return err
+		}
+		zap.L().Info("Observability HTTP server listening", zap.String("addr", boundAddr))
 	}
 
 	zap.L().Info("Starting Kleidi KMSv2 server",

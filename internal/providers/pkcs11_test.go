@@ -8,7 +8,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"k8s.io/kms/pkg/service"
 )
@@ -185,8 +187,8 @@ func TestPKCS11MultiKeyRotationAndHealth(t *testing.T) {
 			"kleidi-v2": newTestAEAD(t, 2),
 		},
 	}
-	if svc.Name() != "softhsm" {
-		t.Fatalf("expected Name() \"softhsm\", got %q", svc.Name())
+	if svc.Name() != "pkcs11" {
+		t.Fatalf("expected Name() \"pkcs11\", got %q", svc.Name())
 	}
 
 	ctx := context.Background()
@@ -281,5 +283,51 @@ func TestParsePKCS11KeyConfig(t *testing.T) {
 	}
 	if active != "kleidi-v2" || len(labels) != 2 || labels[0] != "kleidi-v2" || labels[1] != "kleidi-v1" {
 		t.Fatalf("unexpected multi-key parsed labels: active=%q labels=%v", active, labels)
+	}
+}
+
+func TestPKCS11DecryptReturnsGenericErrorOnTamper(t *testing.T) {
+	svc := newTestGCMService(t, keyID)
+	ctx := context.Background()
+	enc, err := svc.Encrypt(ctx, "u", []byte("payload"))
+	if err != nil {
+		t.Fatalf("Encrypt failed: %v", err)
+	}
+	enc.Ciphertext[len(enc.Ciphertext)-1] ^= 0xff
+	_, err = svc.Decrypt(ctx, "u", &service.DecryptRequest{Ciphertext: enc.Ciphertext, KeyID: enc.KeyID, Annotations: enc.Annotations})
+	if err == nil {
+		t.Fatal("expected error for tampered ciphertext")
+	}
+	if strings.Contains(err.Error(), "authentication failed") {
+		t.Errorf("crypto internals leaked in error: %v", err)
+	}
+}
+
+func TestPKCS11ProbeActiveKey(t *testing.T) {
+	svc := newTestGCMService(t, keyID)
+	if err := svc.probeActiveKey(context.Background()); err != nil {
+		t.Fatalf("expected healthy probe, got %v", err)
+	}
+	empty := &pkcs11RemoteService{activeKeyID: "missing", keys: map[string]cipher.AEAD{}}
+	if err := empty.probeActiveKey(context.Background()); err == nil {
+		t.Fatal("expected probe error when active key is unavailable")
+	}
+}
+
+func TestPKCS11CloseHonoursContext(t *testing.T) {
+	svc := newTestGCMService(t, keyID)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	// With no p11 context the background close completes immediately; either result is acceptable
+	// but Close must return promptly and never panic.
+	done := make(chan struct{})
+	go func() {
+		_ = svc.Close(ctx)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close did not return promptly")
 	}
 }

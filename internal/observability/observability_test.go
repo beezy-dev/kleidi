@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -90,7 +91,7 @@ func TestStartMetricsServerAndTracing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	boundAddr, shutdown, err := StartMetricsServer(ctx, "127.0.0.1:0", m.Handler())
+	boundAddr, shutdown, err := StartMetricsServer(ctx, "127.0.0.1:0", m.Handler(), nil)
 	if err != nil {
 		t.Fatalf("StartMetricsServer failed: %v", err)
 	}
@@ -121,5 +122,48 @@ func TestStartMetricsServerAndTracing(t *testing.T) {
 	defer shutdownCancel()
 	if err := shutdown(shutdownCtx); err != nil {
 		t.Errorf("metrics server shutdown returned error: %v", err)
+	}
+}
+
+func TestHealthzReflectsBackendHealth(t *testing.T) {
+	m := NewMetrics()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var healthy atomic.Bool
+	addr, _, err := StartMetricsServer(ctx, "127.0.0.1:0", m.Handler(), func(context.Context) error {
+		if healthy.Load() {
+			return nil
+		}
+		return errors.New("down")
+	})
+	if err != nil {
+		t.Fatalf("StartMetricsServer failed: %v", err)
+	}
+	get := func() int {
+		resp, err := http.Get("http://" + addr + "/healthz")
+		if err != nil {
+			t.Fatalf("GET /healthz failed: %v", err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if got := get(); got != http.StatusServiceUnavailable {
+		t.Errorf("expected 503 when unhealthy, got %d", got)
+	}
+	healthy.Store(true)
+	if got := get(); got != http.StatusOK {
+		t.Errorf("expected 200 when healthy, got %d", got)
+	}
+}
+
+func TestIsLoopbackAddr(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"127.0.0.1:9090": true, "localhost:9090": true, "[::1]:9090": true,
+		"0.0.0.0:9090": false, ":9090": false, "10.0.0.5:9090": false, "garbage": false,
+	} {
+		if got := isLoopbackAddr(addr); got != want {
+			t.Errorf("isLoopbackAddr(%q)=%v, want %v", addr, got, want)
+		}
 	}
 }

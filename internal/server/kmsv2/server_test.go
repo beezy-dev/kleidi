@@ -202,3 +202,24 @@ func TestServerSocketWatchdogShutdown(t *testing.T) {
 		t.Error("expected provider.Close to be called when watchdog triggers")
 	}
 }
+
+type unhealthyProvider struct{ mockProvider }
+
+func (u *unhealthyProvider) Status(context.Context) (*service.StatusResponse, error) {
+	return &service.StatusResponse{Version: "v2", Healthz: "nok", KeyID: "key-x"}, errors.New("backend down")
+}
+
+func TestServerStatusReportsUnhealthyWithoutRPCError(t *testing.T) {
+	prov := &unhealthyProvider{mockProvider{name: "mock", keyID: "key-x"}}
+	srv, err := NewServer(prov, Config{Address: "unused", Metrics: observability.NewMetrics()})
+	if err != nil {
+		t.Fatalf("NewServer failed: %v", err)
+	}
+	resp, err := srv.Status(context.Background(), &kmsapi.StatusRequest{})
+	if err != nil {
+		t.Fatalf("expected nil error so kube-apiserver sees the response, got %v", err)
+	}
+	if resp.GetHealthz() != "nok" {
+		t.Fatalf("expected Healthz nok, got %q", resp.GetHealthz())
+	}
+}

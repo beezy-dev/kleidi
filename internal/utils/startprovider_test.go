@@ -9,18 +9,18 @@ import (
 )
 
 func TestBuildProviderErrors(t *testing.T) {
-	if _, err := BuildProvider("tpm", "/tmp/unused.json"); err == nil || !strings.Contains(err.Error(), "not yet implemented") {
+	if _, err := BuildProvider(context.Background(), "tpm", "/tmp/unused.json"); err == nil || !strings.Contains(err.Error(), "not yet implemented") {
 		t.Fatalf("expected not-implemented error for tpm, got %v", err)
 	}
-	if _, err := BuildProvider("unknown", "/tmp/unused.json"); err == nil || !strings.Contains(err.Error(), "unsupported provider") {
+	if _, err := BuildProvider(context.Background(), "unknown", "/tmp/unused.json"); err == nil || !strings.Contains(err.Error(), "unsupported provider") {
 		t.Fatalf("expected unsupported provider error, got %v", err)
 	}
 
 	missingCfg := filepath.Join(t.TempDir(), "missing.json")
-	if _, err := BuildProvider("softhsm", missingCfg); err == nil {
+	if _, err := BuildProvider(context.Background(), "softhsm", missingCfg); err == nil {
 		t.Fatal("expected error for missing softhsm config, got nil")
 	}
-	if _, err := BuildProvider("hvault", missingCfg); err == nil {
+	if _, err := BuildProvider(context.Background(), "hvault", missingCfg); err == nil {
 		t.Fatal("expected error for missing hvault config, got nil")
 	}
 }
