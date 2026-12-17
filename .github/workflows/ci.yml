@@ -131,15 +131,19 @@ jobs:
           sudo dpkg -i "$DEB_FILE"
           sudo systemd-analyze verify /usr/lib/systemd/system/kleidi.service || true
 
-          sudo install -d -m 0750 -o kleidi -g kleidi /var/lib/kleidi/swtpm /var/lib/kleidi/tpm2/keys
-          sudo -u kleidi swtpm socket --tpm2 --tpmstate dir=/var/lib/kleidi/swtpm \
-            --server type=unixio,path=/var/lib/kleidi/swtpm.sock \
-            --ctrl type=unixio,path=/var/lib/kleidi/swtpm-ctrl.sock \
+          sudo install -d -m 0750 -o kleidi -g kleidi /var/lib/swtpm/kleidi /var/lib/kleidi/tpm2/keys
+          sudo -u kleidi swtpm socket --tpm2 --tpmstate dir=/var/lib/swtpm/kleidi \
+            --server type=unixio,path=/var/lib/swtpm/kleidi/swtpm.sock \
+            --ctrl type=unixio,path=/var/lib/swtpm/kleidi/swtpm-ctrl.sock \
             --flags not-need-init,startup-clear --daemon
+          for _ in $(seq 1 40); do
+            if sudo test -S /var/lib/swtpm/kleidi/swtpm.sock; then break; fi
+            sleep 0.25
+          done
 
           cat <<'EOF' | sudo tee /etc/kleidi/config.json >/dev/null
           {
-            "device": "unix:///var/lib/kleidi/swtpm.sock",
+            "device": "unix:///var/lib/swtpm/kleidi/swtpm.sock",
             "keyDir": "/var/lib/kleidi/tpm2/keys",
             "srkHandle": "0x81000001",
             "autoInit": true
@@ -156,8 +160,17 @@ jobs:
           EOF
           sudo chmod 0640 /etc/kleidi/kleidi.env
 
+          sudo install -d -m 0755 /etc/systemd/system/kleidi.service.d
+          cat <<'EOF' | sudo tee /etc/systemd/system/kleidi.service.d/swtpm-ci.conf >/dev/null
+          [Service]
+          ReadWritePaths=/var/lib/swtpm/kleidi
+          EOF
+
           sudo systemctl daemon-reload
-          sudo systemctl start kleidi.service
+          if ! sudo systemctl start kleidi.service; then
+            sudo journalctl -u kleidi.service --no-pager -n 50 || true
+            exit 1
+          fi
           sudo systemctl is-active --quiet kleidi.service
 
           go build -o /tmp/kmsclient ./scripts/qa/kmsclient
