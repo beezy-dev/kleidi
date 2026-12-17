@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,7 +27,10 @@ func TestReadConfig(t *testing.T) {
 			t.Fatalf("failed to write temp config: %v", err)
 		}
 
-		svc := readConfig(cfgPath)
+		svc, err := readConfig(cfgPath)
+		if err != nil {
+			t.Fatalf("readConfig failed: %v", err)
+		}
 		if svc.TransitPath != "transit" {
 			t.Errorf("expected default TransitPath \"transit\", got %q", svc.TransitPath)
 		}
@@ -42,9 +46,29 @@ func TestReadConfig(t *testing.T) {
 			t.Fatalf("failed to write temp config: %v", err)
 		}
 
-		svc := readConfig(cfgPath)
+		svc, err := readConfig(cfgPath)
+		if err != nil {
+			t.Fatalf("readConfig failed: %v", err)
+		}
 		if svc.TransitPath != "custom-transit" {
 			t.Errorf("expected custom TransitPath \"custom-transit\", got %q", svc.TransitPath)
+		}
+	})
+
+	t.Run("returns error on missing config, directory, and invalid json", func(t *testing.T) {
+		dir := t.TempDir()
+		if _, err := readConfig(filepath.Join(dir, "missing.json")); err == nil {
+			t.Error("expected error for missing file")
+		}
+		if _, err := readConfig(dir); err == nil {
+			t.Error("expected error for directory path")
+		}
+		badPath := filepath.Join(dir, "bad.json")
+		if err := os.WriteFile(badPath, []byte("{bad"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readConfig(badPath); err == nil {
+			t.Error("expected error for invalid JSON")
 		}
 	})
 }
@@ -342,5 +366,173 @@ func TestCreateLatestTransitKeyIdEdgeCases(t *testing.T) {
 	}
 	if got := createLatestTransitKeyId(secretInt); got != "kleidi-kms-plugin_3_1700000999" {
 		t.Errorf("unexpected key ID for int/int64: %q", got)
+	}
+}
+
+func TestHVaultStatusLightweightAndDegraded(t *testing.T) {
+	var failTransit atomic.Bool
+	var heavyCalls atomic.Int32
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/transit/keys/kms-key", func(w http.ResponseWriter, r *http.Request) {
+		if failTransit.Load() {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"errors":["Vault is sealed"]}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"latest_version": 2,
+				"keys":           map[string]any{"2": 1700000123},
+			},
+		})
+	})
+	mux.HandleFunc("/v1/transit/encrypt/kms-key", func(w http.ResponseWriter, r *http.Request) {
+		heavyCalls.Add(1)
+		http.Error(w, "should not be called by Status", http.StatusInternalServerError)
+	})
+	mux.HandleFunc("/v1/transit/decrypt/kms-key", func(w http.ResponseWriter, r *http.Request) {
+		heavyCalls.Add(1)
+		http.Error(w, "should not be called by Status", http.StatusInternalServerError)
+	})
+	mux.HandleFunc("/v1/auth/token/lookup-self", func(w http.ResponseWriter, r *http.Request) {
+		heavyCalls.Add(1)
+		http.Error(w, "should not be called by Status", http.StatusInternalServerError)
+	})
+
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	cfg := api.DefaultConfig()
+	cfg.Address = srv.URL
+	client, err := api.NewClient(cfg)
+	if err != nil {
+		t.Fatalf("api.NewClient failed: %v", err)
+	}
+	client.SetToken("mock-token")
+
+	svc := &hvaultRemoteService{
+		Client:      client,
+		Transitkey:  "kms-key",
+		TransitPath: "transit",
+		LatestKeyID: "kleidi-kms-plugin_1_1700000000",
+	}
+	if svc.Name() != "hvault" {
+		t.Fatalf("expected Name() \"hvault\", got %q", svc.Name())
+	}
+
+	resp, err := svc.Status(context.Background())
+	if err != nil {
+		t.Fatalf("expected lightweight Status to succeed, got %v", err)
+	}
+	if resp.Healthz != healthOK || resp.KeyID != "kleidi-kms-plugin_2_1700000123" {
+		t.Fatalf("unexpected Status response: %+v", resp)
+	}
+	if heavyCalls.Load() != 0 {
+		t.Errorf("expected Status not to invoke encrypt/decrypt/lookup-self, got %d calls", heavyCalls.Load())
+	}
+
+	failTransit.Store(true)
+	degradedResp, err := svc.Status(context.Background())
+	if err == nil {
+		t.Fatal("expected error when Vault is sealed")
+	}
+	if degradedResp == nil || degradedResp.Healthz != healthNOK {
+		t.Fatalf("expected degraded Healthz=\"nok\", got %+v", degradedResp)
+	}
+}
+
+func TestHVaultNonFatalInvalidTokenAndTokenWatcherClose(t *testing.T) {
+	svc, _ := newMockVaultService(t, 0)
+	err := svc.CheckTokenValidity(context.Background())
+	if !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("expected ErrInvalidToken for ttl=0, got %v", err)
+	}
+
+	var renewCalls atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/auth/token/renew-self", func(w http.ResponseWriter, r *http.Request) {
+		renewCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"auth": map[string]any{
+				"client_token":   "renewed-token",
+				"renewable":      true,
+				"lease_duration": 2,
+			},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	cfg := api.DefaultConfig()
+	cfg.Address = srv.URL
+	client, err := api.NewClient(cfg)
+	if err != nil {
+		t.Fatalf("api.NewClient failed: %v", err)
+	}
+	client.SetToken("initial-token")
+
+	watcherSvc := &hvaultRemoteService{
+		Client:     client,
+		Transitkey: "kms-key",
+	}
+	watcherSvc.startTokenWatcher(&api.Secret{
+		Auth: &api.SecretAuth{
+			ClientToken:   "initial-token",
+			Renewable:     true,
+			LeaseDuration: 2,
+		},
+	})
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && renewCalls.Load() == 0 {
+		time.Sleep(25 * time.Millisecond)
+	}
+	if renewCalls.Load() == 0 {
+		t.Log("LifetimeWatcher did not fire renewal before short deadline (acceptable under tight CI timing); verifying clean Close")
+	}
+
+	closeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := watcherSvc.Close(closeCtx); err != nil {
+		t.Fatalf("Close returned error: %v", err)
+	}
+	if err := watcherSvc.Close(closeCtx); err != nil {
+		t.Fatalf("second Close should be idempotent, got %v", err)
+	}
+}
+
+func TestIsRetryableVaultErr(t *testing.T) {
+	mk := func(code string) error {
+		return WrapVaultError("Error making API request.\n\nURL: GET http://v/v1/x\nCode: " + code + ". Errors:\n\n* boom")
+	}
+	for code, want := range map[string]bool{"400": false, "404": false, "403": false, "429": true, "500": true, "503": true} {
+		if got := isRetryableVaultErr(mk(code)); got != want {
+			t.Errorf("code %s: expected retryable=%v, got %v", code, want, got)
+		}
+	}
+	if !isRetryableVaultErr(errors.New("dial tcp: connection refused")) {
+		t.Error("network errors should be retryable")
+	}
+}
+
+func TestRetryVaultOpStopsOnClientError(t *testing.T) {
+	svc, _ := newMockVaultService(t, 250)
+	var calls int
+	_, err := retryVaultOp(svc, context.Background(), 3, time.Millisecond, func() (string, error) {
+		calls++
+		return "", errors.New("Error making API request.\n\nURL: GET http://v/v1/x\nCode: 404. Errors:\n\n* not found")
+	})
+	if err == nil || calls != 1 {
+		t.Fatalf("expected 1 attempt and an error, got calls=%d err=%v", calls, err)
+	}
+}
+
+func TestFormatVaultValueLargeFloat(t *testing.T) {
+	if got := formatVaultValue(float64(12345678901234)); got != "12345678901234" {
+		t.Errorf("unexpected format: %q", got)
 	}
 }

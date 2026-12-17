@@ -3,8 +3,11 @@ package utils
 import (
 	"fmt"
 	"net/url"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
+
 	"go.uber.org/zap"
 )
 
@@ -56,4 +59,20 @@ func ValidateConfigfile(providerConfigFile string) (string, error) {
 	zap.L().Info("INFO: flag -configfile set to " + providerConfigFile)
 	return providerConfigFile, nil
 
+}
+
+// ValidateSocketMode parses an octal Unix socket file mode, permitting only 0600 or 0660.
+func ValidateSocketMode(mode string) (os.FileMode, error) {
+	if mode == "" {
+		return 0, fmt.Errorf("/!\\ socket-mode cannot be empty (allowed: 0600, 0660)")
+	}
+	parsed, err := strconv.ParseUint(mode, 8, 32)
+	if err != nil {
+		return 0, fmt.Errorf("/!\\ invalid socket-mode %q: %w", mode, err)
+	}
+	fm := os.FileMode(parsed)
+	if fm != 0o600 && fm != 0o660 {
+		return 0, fmt.Errorf("/!\\ unsupported socket-mode %04o: only 0600 and 0660 are allowed", fm)
+	}
+	return fm, nil
 }
