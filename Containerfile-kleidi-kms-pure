@@ -1,0 +1,30 @@
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27.5-bookworm AS build
+
+ARG VERSION=dev
+ARG TARGETOS=linux
+ARG TARGETARCH
+
+WORKDIR /work
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . ./
+
+RUN CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-$(go env GOARCH)}" \
+    go build -trimpath -ldflags "-s -w -X main.kleidiVersion=${VERSION}" \
+    -o /out/kleidi-kms-plugin ./cmd/kleidi
+
+FROM gcr.io/distroless/static-debian13:nonroot
+
+LABEL org.opencontainers.image.source="https://github.com/beezy-dev/kleidi" \
+      org.opencontainers.image.title="Kleidi - Kubernetes KMS Plugin (Pure Go: TPM 2.0 & Vault)" \
+      org.opencontainers.image.vendor="beezy.dev" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.description="Kleidi is an open-source KMSv2 Plugin for Kubernetes and Linux supporting TPM 2.0 and HashiCorp Vault." \
+      org.opencontainers.image.documentation="https://beezy.dev/kleidi/"
+
+COPY --from=build /out/kleidi-kms-plugin /kleidi-kms-plugin
+
+USER 65532:65532
+ENTRYPOINT ["/kleidi-kms-plugin"]

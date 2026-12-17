@@ -1,0 +1,158 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+  id-token: write
+
+jobs:
+  release-packages:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install Syft for SPDX SBOM generation
+        run: curl -sSfL https://get.anchore.io/syft | sudo sh -s -- -b /usr/local/bin
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          args: ${{ startsWith(github.ref, 'refs/tags/v') && 'release --clean' || 'release --snapshot --clean' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sign checksums with Cosign (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          cosign sign-blob --yes \
+            --output-signature dist/SHA256SUMS.sig \
+            --output-certificate dist/SHA256SUMS.pem \
+            dist/SHA256SUMS
+          gh release upload "${GITHUB_REF_NAME}" dist/SHA256SUMS.sig dist/SHA256SUMS.pem --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload release artifacts on dry-run
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        uses: actions/upload-artifact@v4
+        with:
+          name: kleidi-release-snapshot
+          path: dist/
+
+  release-containers:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: pure
+            containerfile: Containerfile-kleidi-kms-pure
+            image_name: kleidi-kms-plugin
+            tag_prefix: pure-
+          - name: vault
+            containerfile: Containerfile-kleidi-kms-vault
+            image_name: kleidi-kms-plugin
+            tag_prefix: vault-
+          - name: hsm
+            containerfile: Containerfile-kleidi-kms-hsm
+            image_name: kleidi-kms-plugin
+            tag_prefix: hsm-
+          - name: init
+            containerfile: configuration/kleidi-init/Containerfile
+            image_name: kleidi-kms-init
+            tag_prefix: hsm-
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Log in to GitHub Container Registry
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image metadata
+        id: meta
+        run: |
+          OWNER_LOWER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          IMAGE="ghcr.io/${OWNER_LOWER}/${{ matrix.image_name }}"
+          TAG_VER="${GITHUB_REF_NAME:-${GITHUB_SHA::7}}"
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+          if [ "${{ matrix.name }}" = "pure" ]; then
+            echo "tags=${IMAGE}:${{ matrix.tag_prefix }}${TAG_VER},${IMAGE}:${{ matrix.tag_prefix }}latest,${IMAGE}:${TAG_VER}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tags=${IMAGE}:${{ matrix.tag_prefix }}${TAG_VER},${IMAGE}:${{ matrix.tag_prefix }}latest" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=${TAG_VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Build single-arch image for Grype & SPDX verification
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.containerfile }}
+          load: true
+          tags: "local/${{ matrix.name }}:verify"
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+
+      - name: Scan OCI image with Grype
+        uses: anchore/scan-action@v6
+        with:
+          image: "local/${{ matrix.name }}:verify"
+          only-fixed: true
+          fail-build: true
+          severity-cutoff: high
+
+      - name: Generate container SBOM (SPDX JSON)
+        uses: anchore/sbom-action@v0
+        with:
+          image: "local/${{ matrix.name }}:verify"
+          format: "spdx-json"
+          output-file: "kleidi-${{ matrix.name }}.spdx.json"
+          upload-artifact: true
+
+      - name: Build and push multi-arch OCI image (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.containerfile }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+
+      - name: Sign multi-arch OCI digest with Cosign
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: cosign sign --yes "${{ steps.meta.outputs.image }}@${{ steps.push.outputs.digest }}"

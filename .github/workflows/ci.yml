@@ -33,8 +33,11 @@ jobs:
       - name: Download Go modules and verify NOTICE
         run: go mod download && ./scripts/generate-notice.sh --check
 
-      - name: Verify pure-Go TPM2 package build (CGO_ENABLED=0)
-        run: CGO_ENABLED=0 go build ./internal/providers/tpm2/...
+      - name: Verify pure-Go tests and binary build (CGO_ENABLED=0)
+        run: |
+          CGO_ENABLED=0 go test -count=1 ./...
+          mkdir -p /tmp/kleidi-bin
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.kleidiVersion=${GITHUB_SHA::7}" -o /tmp/kleidi-bin/kleidi-kms-plugin-pure ./cmd/kleidi
 
       - name: Run go vet
         run: go vet ./...
@@ -45,8 +48,8 @@ jobs:
       - name: Run unit tests with race detector
         run: go test -race -v -cover ./...
 
-      - name: Build binary
-        run: mkdir -p /tmp/kleidi-bin && CGO_ENABLED=1 GO111MODULE=on go build -ldflags "-X main.kleidiVersion=${GITHUB_SHA::7}" -o /tmp/kleidi-bin/kleidi-kms-plugin ./cmd/kleidi
+      - name: Build CGO binary (includes SoftHSM / PKCS#11)
+        run: CGO_ENABLED=1 GO111MODULE=on go build -trimpath -ldflags "-s -w -X main.kleidiVersion=${GITHUB_SHA::7}" -o /tmp/kleidi-bin/kleidi-kms-plugin ./cmd/kleidi
 
       - name: Scan repository with Grype
         uses: anchore/scan-action@v6
@@ -55,7 +58,7 @@ jobs:
           fail-build: true
           severity-cutoff: high
 
-      - name: Scan compiled binary with Grype
+      - name: Scan compiled binaries with Grype
         uses: anchore/scan-action@v6
         with:
           path: "/tmp/kleidi-bin"
@@ -70,7 +73,7 @@ jobs:
           output-file: "kleidi-repo.spdx.json"
           upload-artifact: true
 
-      - name: Generate compiled binary SBOM (SPDX JSON)
+      - name: Generate compiled binaries SBOM (SPDX JSON)
         uses: anchore/sbom-action@v0
         with:
           path: "/tmp/kleidi-bin"
@@ -84,4 +87,153 @@ jobs:
           path: "."
           format: "cyclonedx-json"
           output-file: "kleidi-repo.cdx.json"
+          upload-artifact: true
+
+  tpm2-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install swtpm
+        run: sudo apt-get update && sudo apt-get install -y swtpm swtpm-tools
+
+      - name: Run standalone TPM 2.0 E2E QA
+        run: ./scripts/qa/run-tpm2-qa.sh
+
+  packages-and-systemd:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install swtpm
+        run: sudo apt-get update && sudo apt-get install -y swtpm swtpm-tools
+
+      - name: Build .deb, .rpm, and immutable-OS packages
+        run: ./scripts/build-packages.sh
+
+      - name: Verify .deb contents and systemd lifecycle with swtpm
+        run: |
+          DEB_FILE="$(ls dist/kleidi_*_linux_amd64.deb | head -n 1)"
+          dpkg-deb -I "$DEB_FILE"
+          dpkg-deb -c "$DEB_FILE"
+          sudo dpkg -i "$DEB_FILE"
+          sudo systemd-analyze verify /usr/lib/systemd/system/kleidi.service || true
+
+          sudo install -d -m 0750 -o kleidi -g kleidi /var/lib/kleidi/swtpm /var/lib/kleidi/tpm2/keys
+          sudo -u kleidi swtpm socket --tpm2 --tpmstate dir=/var/lib/kleidi/swtpm \
+            --server type=unixio,path=/var/lib/kleidi/swtpm.sock \
+            --ctrl type=unixio,path=/var/lib/kleidi/swtpm-ctrl.sock \
+            --flags not-need-init,startup-clear --daemon
+
+          cat <<'EOF' | sudo tee /etc/kleidi/config.json >/dev/null
+          {
+            "device": "unix:///var/lib/kleidi/swtpm.sock",
+            "keyDir": "/var/lib/kleidi/tpm2/keys",
+            "srkHandle": "0x81000001",
+            "autoInit": true
+          }
+          EOF
+          sudo chown root:kleidi /etc/kleidi/config.json
+          sudo chmod 0640 /etc/kleidi/config.json
+
+          cat <<'EOF' | sudo tee /etc/kleidi/kleidi.env >/dev/null
+          KLEIDI_PROVIDER=tpm2
+          KLEIDI_CONFIGFILE=/etc/kleidi/config.json
+          KLEIDI_LISTEN=unix:///run/kleidi/kleidi-kms-plugin.socket
+          KLEIDI_SOCKET_MODE=0660
+          EOF
+          sudo chmod 0640 /etc/kleidi/kleidi.env
+
+          sudo systemctl daemon-reload
+          sudo systemctl start kleidi.service
+          sudo systemctl is-active --quiet kleidi.service
+
+          go build -o /tmp/kmsclient ./scripts/qa/kmsclient
+          sudo /tmp/kmsclient -socket=/run/kleidi/kleidi-kms-plugin.socket -mode=full
+
+          sudo systemctl stop kleidi.service
+          sudo systemctl status kleidi.service --no-pager || true
+
+      - name: Upload OS packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: kleidi-linux-packages
+          path: dist/
+
+  containers-and-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build hardened OCI images
+        run: |
+          docker build -f Containerfile-kleidi-kms-pure -t kleidi-kms-plugin:pure-ci --build-arg VERSION="${GITHUB_SHA::7}" .
+          docker build -f Containerfile-kleidi-kms-hsm -t kleidi-kms-plugin:hsm-ci --build-arg VERSION="${GITHUB_SHA::7}" .
+          docker build -f configuration/kleidi-init/Containerfile -t kleidi-kms-init:hsm-ci .
+
+      - name: Verify non-root user and pure-Go footprint
+        run: |
+          for img in kleidi-kms-plugin:pure-ci kleidi-kms-plugin:hsm-ci kleidi-kms-init:hsm-ci; do
+            USER_CFG="$(docker inspect -f '{{.Config.User}}' "$img")"
+            echo "$img User=$USER_CFG"
+            test "$USER_CFG" = "65532:65532"
+          done
+          PURE_SIZE="$(docker inspect -f '{{.Size}}' kleidi-kms-plugin:pure-ci)"
+          echo "Pure-Go image size bytes: $PURE_SIZE"
+          test "$PURE_SIZE" -lt 47185920
+
+      - name: Scan pure-Go OCI image with Grype
+        uses: anchore/scan-action@v6
+        with:
+          image: "kleidi-kms-plugin:pure-ci"
+          only-fixed: true
+          fail-build: true
+          severity-cutoff: high
+
+      - name: Scan SoftHSM OCI image with Grype
+        uses: anchore/scan-action@v6
+        with:
+          image: "kleidi-kms-plugin:hsm-ci"
+          only-fixed: true
+          fail-build: true
+          severity-cutoff: high
+
+      - name: Scan SoftHSM init OCI image with Grype
+        uses: anchore/scan-action@v6
+        with:
+          image: "kleidi-kms-init:hsm-ci"
+          only-fixed: true
+          fail-build: true
+          severity-cutoff: high
+
+      - name: Generate Pure-Go container SBOM (SPDX JSON)
+        uses: anchore/sbom-action@v0
+        with:
+          image: "kleidi-kms-plugin:pure-ci"
+          format: "spdx-json"
+          output-file: "kleidi-pure-image.spdx.json"
+          upload-artifact: true
+
+      - name: Generate SoftHSM container SBOM (SPDX JSON)
+        uses: anchore/sbom-action@v0
+        with:
+          image: "kleidi-kms-plugin:hsm-ci"
+          format: "spdx-json"
+          output-file: "kleidi-hsm-image.spdx.json"
           upload-artifact: true

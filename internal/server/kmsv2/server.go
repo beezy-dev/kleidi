@@ -13,6 +13,7 @@ import (
 
 	"github.com/beezy-dev/kleidi/internal/core"
 	"github.com/beezy-dev/kleidi/internal/observability"
+	"github.com/beezy-dev/kleidi/internal/systemd"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	kmsapi "k8s.io/kms/apis/v2"
@@ -36,6 +37,7 @@ type Config struct {
 	RequestTimeout      time.Duration
 	SocketCheckInterval time.Duration
 	Metrics             *observability.Metrics
+	NotifyFunc          func(state string) (bool, error)
 }
 
 // Server adapts a core.Provider to the Kubernetes KMSv2 gRPC API.
@@ -61,6 +63,9 @@ func NewServer(provider core.Provider, cfg Config) (*Server, error) {
 	}
 	if cfg.SocketCheckInterval == 0 {
 		cfg.SocketCheckInterval = defaultSocketCheckInterval
+	}
+	if cfg.NotifyFunc == nil {
+		cfg.NotifyFunc = systemd.Notify
 	}
 	return &Server{
 		provider: provider,
@@ -190,6 +195,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go func() {
 		serveErrCh <- grpcSrv.Serve(ln)
 	}()
+	s.notify(systemd.StateReady)
 
 	var wg sync.WaitGroup
 	if !isAbstract && s.cfg.SocketCheckInterval > 0 {
@@ -222,6 +228,7 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 	}
 
+	s.notify(systemd.StateStopping)
 	gracefulStop(grpcSrv)
 	wg.Wait()
 
@@ -247,6 +254,15 @@ func (s *Server) Run(ctx context.Context) error {
 		return serveErr
 	}
 	return nil
+}
+
+func (s *Server) notify(state string) {
+	if s.cfg.NotifyFunc == nil {
+		return
+	}
+	if _, err := s.cfg.NotifyFunc(state); err != nil {
+		zap.L().Warn("Failed to send systemd notification", zap.String("state", state), zap.Error(err))
+	}
 }
 
 func (s *Server) withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {

@@ -1,6 +1,6 @@
 default: help
 
-.PHONY: help vet gosec test build build-dev scan notice notice-check qa qa-tpm2 commit
+.PHONY: help vet gosec test build build-dev scan notice notice-check pkg qa qa-tpm2 commit
 
 help: ## show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "%-12s %s\n", $$1, $$2}'
@@ -34,6 +34,9 @@ qa: ## run repeatable end-to-end QA suite
 
 qa-tpm2: ## run standalone TPM 2.0 (swtpm) E2E QA (no containers needed)
 	./scripts/qa/run-tpm2-qa.sh
+
+pkg: ## build pure-Go .deb, .rpm, and immutable-OS .tar.gz packages in dist/
+	./scripts/build-packages.sh
 
 commit: ## quick commit
 	git add --all . && git commit -m "makefile commit"

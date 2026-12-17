@@ -1,29 +1,43 @@
 FROM docker.io/library/golang:1.27.5-bookworm AS build
 
-ARG VERSION
-ENV VERSION=$VERSION
+ARG VERSION=dev
+
 WORKDIR /work
 
-# Copy the source
-COPY . ./
-COPY go.sum ./
-COPY go.mod ./
+COPY go.mod go.sum ./
 RUN go mod download
 
-RUN CGO_ENABLED=1 GO111MODULE=on go build -ldflags "-X main.kleidiVersion=$VERSION" -a -installsuffix cgo cmd/kleidi/main.go
+COPY . ./
 
-RUN go test -v ./...
+RUN CGO_ENABLED=1 GO111MODULE=on \
+    go build -trimpath -ldflags "-s -w -X main.kleidiVersion=${VERSION}" \
+    -o /out/kleidi-kms-plugin ./cmd/kleidi
 
-FROM quay.io/centos/centos:stream9
-RUN dnf -y install jq opensc softhsm; dnf clean all;
+FROM docker.io/library/debian:bookworm-slim
 
-LABEL org.opencontainers.image.source=https://github.com/beezy-dev/kleidi 
-LABEL org.opencontainers.image.title="Kleidi - Kubernetes KMS Plugin for HSM" 
-LABEL org.opencontainers.image.vendor="beeyz.dev" 
-LABEL org.opencontainers.image.licenses="Apache-2.0" 
-LABEL org.opencontainers.image.description="Kleidi is an open-source Kubernetes Plugin supporting multiple KMS services." 
-LABEL org.opencontainers.image.documentation="https://beezy.dev/kleidi/"
+RUN apt-get update && \
+    apt-get upgrade -y && \
+    apt-get install -y --no-install-recommends ca-certificates jq opensc softhsm2 && \
+    rm -rf /var/lib/apt/lists/* && \
+    groupadd --gid 65532 --system kleidi && \
+    useradd --uid 65532 --gid 65532 --system --home-dir /var/lib/kleidi --shell /usr/sbin/nologin kleidi && \
+    install -d -m 0750 -o 65532 -g 65532 /var/lib/kleidi /var/lib/softhsm/tokens /tmp/kleidi && \
+    install -d -m 0755 /usr/lib64/softhsm && \
+    SOFTHSM_LIB="$(find /usr/lib -name libsofthsm2.so -print -quit)" && \
+    test -n "$SOFTHSM_LIB" && \
+    ln -sf "$SOFTHSM_LIB" /usr/lib64/softhsm/libsofthsm.so && \
+    test -r /usr/lib64/softhsm/libsofthsm.so && \
+    chmod 0644 /etc/softhsm/softhsm2.conf
 
-COPY --from=build ./work/main ./kleidi-kms-plugin
+LABEL org.opencontainers.image.source="https://github.com/beezy-dev/kleidi" \
+      org.opencontainers.image.title="Kleidi - Kubernetes KMS Plugin for HSM" \
+      org.opencontainers.image.vendor="beezy.dev" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.description="Kleidi is an open-source KMSv2 Plugin for Kubernetes supporting SoftHSM / PKCS#11." \
+      org.opencontainers.image.documentation="https://beezy.dev/kleidi/"
 
-ENTRYPOINT [ "./kleidi-kms-plugin" ]
+COPY --from=build /out/kleidi-kms-plugin /kleidi-kms-plugin
+COPY --chmod=0755 deploy/systemd/init-softhsm.sh /usr/local/bin/init-softhsm.sh
+
+USER 65532:65532
+ENTRYPOINT ["/kleidi-kms-plugin"]

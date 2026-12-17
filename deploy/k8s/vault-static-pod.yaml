@@ -1,0 +1,86 @@
+---
+# Hardened non-root Static Pod manifest for /etc/kubernetes/manifests/ using HashiCorp Vault mTLS cert auth.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kleidi-kms-plugin
+  namespace: kube-system
+  labels:
+    tier: control-plane
+    component: kleidi-kms-plugin
+spec:
+  hostNetwork: true
+  priorityClassName: system-cluster-critical
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: kleidi-kms-plugin
+      image: ghcr.io/beezy-dev/kleidi-kms-plugin:pure-latest
+      imagePullPolicy: Always
+      args:
+        - -provider=hvault
+        - -configfile=/opt/kleidi/config.json
+        - -listen=unix:///tmp/kleidi/kleidi-kms-plugin.socket
+        - -socket-mode=0600
+        - -metrics-addr=127.0.0.1:9090
+      env:
+        - name: VAULT_CACERT
+          value: /etc/kleidi/tls/ca.crt
+        - name: VAULT_CLIENT_CERT
+          value: /etc/kleidi/tls/client.crt
+        - name: VAULT_CLIENT_KEY
+          value: /etc/kleidi/tls/client.key
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
+      livenessProbe:
+        httpGet:
+          host: 127.0.0.1
+          port: 9090
+          path: /healthz
+        initialDelaySeconds: 5
+        periodSeconds: 15
+      readinessProbe:
+        httpGet:
+          host: 127.0.0.1
+          port: 9090
+          path: /healthz
+        initialDelaySeconds: 2
+        periodSeconds: 5
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 300m
+          memory: 256Mi
+      volumeMounts:
+        - name: sock
+          mountPath: /tmp/kleidi
+        - name: kleidi-config
+          mountPath: /opt/kleidi/config.json
+          readOnly: true
+        - name: kleidi-tls
+          mountPath: /etc/kleidi/tls
+          readOnly: true
+  volumes:
+    - name: sock
+      hostPath:
+        path: /tmp/kleidi
+        type: DirectoryOrCreate
+    - name: kleidi-config
+      hostPath:
+        path: /opt/kleidi/config.json
+        type: File
+    - name: kleidi-tls
+      hostPath:
+        path: /etc/kleidi/tls
+        type: Directory

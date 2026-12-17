@@ -1,3 +1,27 @@
-FROM quay.io/centos/centos:stream9
-RUN dnf -y install jq opensc softhsm; dnf clean all;
-CMD [ "/sbin/init" ]
+FROM docker.io/library/debian:bookworm-slim
+
+RUN apt-get update && \
+    apt-get upgrade -y && \
+    apt-get install -y --no-install-recommends ca-certificates jq opensc softhsm2 && \
+    rm -rf /var/lib/apt/lists/* && \
+    groupadd --gid 65532 --system kleidi && \
+    useradd --uid 65532 --gid 65532 --system --home-dir /var/lib/kleidi --shell /usr/sbin/nologin kleidi && \
+    install -d -m 0750 -o 65532 -g 65532 /var/lib/kleidi /var/lib/softhsm/tokens /tmp/kleidi && \
+    install -d -m 0755 /usr/lib64/softhsm && \
+    SOFTHSM_LIB="$(find /usr/lib -name libsofthsm2.so -print -quit)" && \
+    test -n "$SOFTHSM_LIB" && \
+    ln -sf "$SOFTHSM_LIB" /usr/lib64/softhsm/libsofthsm.so && \
+    test -r /usr/lib64/softhsm/libsofthsm.so && \
+    chmod 0644 /etc/softhsm/softhsm2.conf
+
+LABEL org.opencontainers.image.source="https://github.com/beezy-dev/kleidi" \
+      org.opencontainers.image.title="Kleidi - SoftHSM Initialization Image" \
+      org.opencontainers.image.vendor="beezy.dev" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.description="Non-root SoftHSMv2 token initialization helper for Kleidi." \
+      org.opencontainers.image.documentation="https://beezy.dev/kleidi/"
+
+COPY --chmod=0755 deploy/systemd/init-softhsm.sh /usr/local/bin/init-softhsm.sh
+
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/init-softhsm.sh"]
