@@ -909,13 +909,24 @@ PURE_TPM_EXIT="$(podman inspect -f '{{.State.ExitCode}}' kleidi-pure-tpm2-qa)"
 podman rm kleidi-pure-tpm2-qa >/dev/null
 [[ "$PURE_TPM_EXIT" == "0" ]]
 
-# Pure-Go binary rejects softhsm cleanly without panic
-set +e
-CLI_PURE_NOCGO="$("$KLEIDI_PURE_BIN" -provider=softhsm -configfile="$WORKDIR/phase7/tpm-host.json" 2>&1)"
-CLI_PURE_RC=$?
-set -e
-[[ "$CLI_PURE_RC" -ne 0 ]]
-echo "$CLI_PURE_NOCGO" | grep -q 'CGO-enabled'
+# Pure-Go binary rejects softhsm cleanly without panic (run inside function so ERR trap does not trip)
+run_pure_nocgo_expect_fail() {
+  set +e
+  local out
+  out="$("$KLEIDI_PURE_BIN" "$@" 2>&1)"
+  local rc=$?
+  set -e
+  if [[ "$rc" -eq 0 ]]; then
+    echo "Expected pure-Go binary to reject softhsm, but exited 0" >&2
+    return 1
+  fi
+  echo "$out" | grep -q 'CGO-enabled' || {
+    echo "Expected CGO-enabled guidance in output, got: $out" >&2
+    return 1
+  }
+  echo "$out"
+}
+CLI_PURE_NOCGO="$(run_pure_nocgo_expect_fail -provider=softhsm -configfile="$WORKDIR/phase7/tpm-host.json")"
 
 # Verify sd_notify READY=1 and STOPPING=1 with a real AF_UNIX SOCK_DGRAM listener
 SD_SOCK="$WORKDIR/phase7/sd-notify.sock"
