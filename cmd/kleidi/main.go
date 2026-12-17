@@ -10,8 +10,8 @@ import (
 	"flag"
 	"os"
 
-	"github.com/beezy-dev/kleidi/internal/logger"
-	"github.com/beezy-dev/kleidi/internal/utils"
+	"github.com/beezy-dev/kleidi/v2/internal/logger"
+	"github.com/beezy-dev/kleidi/v2/internal/utils"
 	"go.uber.org/zap"
 )
 
@@ -21,19 +21,28 @@ var (
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "tpm" {
-		zapLog = logger.CreateLogger(false)
-		defer func() { _ = zapLog.Sync() }()
-		zap.ReplaceGlobals(zapLog)
-		if err := utils.RunTPMSubcommand(os.Args[2:]); err != nil {
-			zap.L().Fatal("EXIT: tpm command failed: " + err.Error())
+	if len(os.Args) > 1 {
+		subcommands := map[string]func([]string) error{
+			"tpm":     utils.RunTPMSubcommand,
+			"encrypt": utils.RunEncryptSubcommand,
+			"decrypt": utils.RunDecryptSubcommand,
+			"status":  utils.RunStatusSubcommand,
 		}
-		return
+		if runSub, ok := subcommands[os.Args[1]]; ok {
+			zapLog = logger.CreateLogger(false)
+			defer func() { _ = zapLog.Sync() }()
+			zap.ReplaceGlobals(zapLog)
+			if err := runSub(os.Args[2:]); err != nil {
+				zap.L().Fatal("EXIT: " + os.Args[1] + " command failed: " + err.Error())
+			}
+			return
+		}
 	}
 
 	var (
 		listenAddr         = flag.String("listen", "unix:///tmp/kleidi/kleidi-kms-plugin.socket", "gRPC listen address")
 		socketModeFlag     = flag.String("socket-mode", "0600", "Unix socket file permissions (0600 or 0660)")
+		serverMode         = flag.String("mode", "kmsv2", "Server API mode: kmsv2, standalone, or both")
 		providerService    = flag.String("provider", "softhsm", "KMS provider to connect to (hvault, softhsm, tpm, tpm2)")
 		providerConfigFile = flag.String("configfile", "/opt/kleidi/config.json", "Provider config file path")
 		metricsAddr        = flag.String("metrics-addr", "", "Optional HTTP listen address for Prometheus /metrics and /healthz (e.g. 127.0.0.1:9090)")
@@ -60,6 +69,11 @@ func main() {
 
 	// Stale socket cleanup is handled by the server on startup (kmsv2.Server.Run).
 
+	mode, err := utils.ValidateMode(*serverMode)
+	if err != nil {
+		zap.L().Fatal("EXIT: flag -mode failed with error: " + err.Error())
+	}
+
 	provider, err := utils.ValidateProvider(*providerService)
 	if err != nil {
 		zap.L().Fatal("EXIT: flag -provider set to " + provider + " failed with error: " + err.Error())
@@ -73,6 +87,7 @@ func main() {
 	cfg := utils.RunConfig{
 		ListenAddr:  addr,
 		SocketMode:  socketMode,
+		Mode:        mode,
 		Provider:    provider,
 		ConfigFile:  providerConfig,
 		MetricsAddr: *metricsAddr,

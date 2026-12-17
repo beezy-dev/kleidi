@@ -3,6 +3,8 @@ package providers
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -534,5 +536,135 @@ func TestRetryVaultOpStopsOnClientError(t *testing.T) {
 func TestFormatVaultValueLargeFloat(t *testing.T) {
 	if got := formatVaultValue(float64(12345678901234)); got != "12345678901234" {
 		t.Errorf("unexpected format: %q", got)
+	}
+}
+
+func TestNewVaultClientRemoteServiceAppRoleAndDynamicCertReload(t *testing.T) {
+	dir := t.TempDir()
+	caPEM, _, caCert, caKey := generateTestCert(t, "vault-ca", nil, nil)
+	srvCertPEM, srvKeyPEM, _, _ := generateTestCert(t, "localhost", caCert, caKey)
+	c1PEM, c1KeyPEM, _, _ := generateTestCert(t, "kleidi-v1", caCert, caKey)
+	c2PEM, c2KeyPEM, _, _ := generateTestCert(t, "kleidi-v2", caCert, caKey)
+
+	caFile := filepath.Join(dir, "ca.crt")
+	certFile := filepath.Join(dir, "client.crt")
+	keyFile := filepath.Join(dir, "client.key")
+	roleFile := filepath.Join(dir, "role_id")
+	secretFile := filepath.Join(dir, "secret_id")
+	if err := os.WriteFile(caFile, caPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(certFile, c1PEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyFile, c1KeyPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(roleFile, []byte("role-123"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secretFile, []byte("sec-456"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var peerCNs []string
+
+	mux := http.NewServeMux()
+	recordCN := func(r *http.Request) {
+		if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+			mu.Lock()
+			peerCNs = append(peerCNs, r.TLS.PeerCertificates[0].Subject.CommonName)
+			mu.Unlock()
+		}
+	}
+	mux.HandleFunc("/v1/auth/approle/login", func(w http.ResponseWriter, r *http.Request) {
+		recordCN(r)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"auth": map[string]any{"client_token": "tok-1", "renewable": false, "lease_duration": 300},
+		})
+	})
+	mux.HandleFunc("/v1/auth/token/lookup-self", func(w http.ResponseWriter, r *http.Request) {
+		recordCN(r)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"ttl": 300, "creation_ttl": 300}})
+	})
+	mux.HandleFunc("/v1/transit/keys/kms-key", func(w http.ResponseWriter, r *http.Request) {
+		recordCN(r)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{"latest_version": 1, "keys": map[string]any{"1": 1700000000}},
+		})
+	})
+	mux.HandleFunc("/v1/transit/encrypt/kms-key", func(w http.ResponseWriter, r *http.Request) {
+		recordCN(r)
+		var body struct{ Plaintext string `json:"plaintext"` }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"ciphertext": "vault:v1:" + body.Plaintext}})
+	})
+
+	caPool := x509.NewCertPool()
+	caPool.AppendCertsFromPEM(caPEM)
+	srvPair, err := tls.X509KeyPair(srvCertPEM, srvKeyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(mux)
+	srv.TLS = &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{srvPair},
+		ClientCAs:    caPool,
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+	}
+	srv.StartTLS()
+	defer srv.Close()
+
+	cfgPath := filepath.Join(dir, "vault.json")
+	cfgJSON, _ := json.Marshal(map[string]any{
+		"address":             srv.URL,
+		"transitkey":          "kms-key",
+		"authmethod":          "approle",
+		"authpath":            "approle",
+		"caCert":              caFile,
+		"clientCert":          certFile,
+		"clientKey":           keyFile,
+		"appRoleRoleIdFile":   roleFile,
+		"appRoleSecretIdFile": secretFile,
+	})
+	if err := os.WriteFile(cfgPath, cfgJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	prov, err := NewVaultClientRemoteService(context.Background(), cfgPath)
+	if err != nil {
+		t.Fatalf("NewVaultClientRemoteService failed: %v", err)
+	}
+	defer func() { _ = prov.Close(context.Background()) }()
+
+	if _, err := prov.Encrypt(context.Background(), "u1", []byte("one")); err != nil {
+		t.Fatalf("first Encrypt failed: %v", err)
+	}
+
+	// Rotate TLS client certificate on disk; next call must drop idle conns and present kleidi-v2.
+	if err := os.WriteFile(certFile, c2PEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyFile, c2KeyPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(certFile, future, future)
+	_ = os.Chtimes(keyFile, future, future)
+
+	if _, err := prov.Status(context.Background()); err != nil {
+		t.Fatalf("Status after cert rotation failed: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(peerCNs) < 2 || peerCNs[0] != "kleidi-v1" || peerCNs[len(peerCNs)-1] != "kleidi-v2" {
+		t.Fatalf("expected cert transition kleidi-v1 -> kleidi-v2, saw %v", peerCNs)
 	}
 }

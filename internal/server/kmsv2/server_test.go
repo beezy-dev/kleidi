@@ -12,9 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/beezy-dev/kleidi/internal/observability"
+	cryptov1 "github.com/beezy-dev/kleidi/v2/api/crypto/v1"
+	"github.com/beezy-dev/kleidi/v2/internal/observability"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 	kmsapi "k8s.io/kms/apis/v2"
 	"k8s.io/kms/pkg/service"
 )
@@ -294,4 +297,106 @@ func TestServerSystemdNotifyLifecycle(t *testing.T) {
 	if len(states) != 2 || states[0] != "READY=1" || states[1] != "STOPPING=1" {
 		t.Fatalf("expected [READY=1 STOPPING=1], got %v", states)
 	}
+}
+
+func dialUnixConn(t *testing.T, sockPath string) *grpc.ClientConn {
+	t.Helper()
+	conn, err := grpc.NewClient(
+		"unix://"+sockPath,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, addr string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", sockPath)
+		}),
+	)
+	if err != nil {
+		t.Fatalf("grpc.NewClient failed: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
+func TestServerModesStandaloneAndBoth(t *testing.T) {
+	if _, err := NewServer(&mockProvider{name: "mock"}, Config{Address: "unused", Mode: "invalid"}); err == nil {
+		t.Fatal("expected NewServer to reject invalid mode")
+	}
+
+	t.Run("standalone", func(t *testing.T) {
+		sockPath := filepath.Join(t.TempDir(), "standalone.socket")
+		srv, err := NewServer(&mockProvider{name: "tpm2", keyID: "key-s"}, Config{
+			Address:             sockPath,
+			SocketCheckInterval: -1,
+			Mode:                ModeStandalone,
+		})
+		if err != nil {
+			t.Fatalf("NewServer failed: %v", err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		errCh := make(chan error, 1)
+		go func() { errCh <- srv.Run(ctx) }()
+		waitForSocket(t, sockPath)
+
+		conn := dialUnixConn(t, sockPath)
+		cryptoClient := cryptov1.NewCryptoServiceClient(conn)
+		st, err := cryptoClient.Status(context.Background(), &cryptov1.StatusRequest{})
+		if err != nil || st.GetHealthz() != "ok" || st.GetProvider() != "tpm2" {
+			t.Fatalf("CryptoService Status failed: resp=%+v err=%v", st, err)
+		}
+		enc, err := cryptoClient.Encrypt(context.Background(), &cryptov1.EncryptRequest{Plaintext: []byte("solo")})
+		if err != nil {
+			t.Fatalf("CryptoService Encrypt failed: %v", err)
+		}
+		dec, err := cryptoClient.Decrypt(context.Background(), &cryptov1.DecryptRequest{
+			Ciphertext: enc.GetCiphertext(), KeyId: enc.GetKeyId(), Annotations: enc.GetAnnotations(),
+		})
+		if err != nil || string(dec.GetPlaintext()) != "solo" {
+			t.Fatalf("CryptoService Decrypt failed: resp=%+v err=%v", dec, err)
+		}
+
+		// KMSv2 must NOT be registered in standalone mode.
+		kmsClient := kmsapi.NewKeyManagementServiceClient(conn)
+		if _, err := kmsClient.Status(context.Background(), &kmsapi.StatusRequest{}); status.Code(err) != codes.Unimplemented {
+			t.Fatalf("expected Unimplemented for KMSv2 in standalone mode, got %v", err)
+		}
+
+		cancel()
+		if err := <-errCh; err != nil {
+			t.Fatalf("Server.Run returned error: %v", err)
+		}
+	})
+
+	t.Run("both", func(t *testing.T) {
+		sockPath := filepath.Join(t.TempDir(), "both.socket")
+		srv, err := NewServer(&mockProvider{name: "hvault", keyID: "key-b"}, Config{
+			Address:             sockPath,
+			SocketCheckInterval: -1,
+			Mode:                ModeBoth,
+		})
+		if err != nil {
+			t.Fatalf("NewServer failed: %v", err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		errCh := make(chan error, 1)
+		go func() { errCh <- srv.Run(ctx) }()
+		waitForSocket(t, sockPath)
+
+		conn := dialUnixConn(t, sockPath)
+		kmsClient := kmsapi.NewKeyManagementServiceClient(conn)
+		cryptoClient := cryptov1.NewCryptoServiceClient(conn)
+
+		kst, err := kmsClient.Status(context.Background(), &kmsapi.StatusRequest{})
+		if err != nil || kst.GetHealthz() != "ok" {
+			t.Fatalf("KMSv2 Status failed in both mode: resp=%+v err=%v", kst, err)
+		}
+		cst, err := cryptoClient.Status(context.Background(), &cryptov1.StatusRequest{})
+		if err != nil || cst.GetHealthz() != "ok" || cst.GetProvider() != "hvault" {
+			t.Fatalf("CryptoService Status failed in both mode: resp=%+v err=%v", cst, err)
+		}
+
+		cancel()
+		if err := <-errCh; err != nil {
+			t.Fatalf("Server.Run returned error: %v", err)
+		}
+	})
 }

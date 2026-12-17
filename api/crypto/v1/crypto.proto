@@ -1,0 +1,47 @@
+syntax = "proto3";
+
+package kleidi.crypto.v1;
+
+option go_package = "github.com/beezy-dev/kleidi/v2/api/crypto/v1;cryptov1";
+
+// CryptoService provides local general-purpose envelope encryption backed by
+// any configured Kleidi provider (TPM 2.0, HashiCorp Vault, or SoftHSM / PKCS#11).
+service CryptoService {
+  // Status reports provider readiness and the active key identifier.
+  rpc Status(StatusRequest) returns (StatusResponse);
+  // Encrypt seals caller plaintext using the provider's active key.
+  rpc Encrypt(EncryptRequest) returns (EncryptResponse);
+  // Decrypt unseals ciphertext produced by Encrypt using the caller's KeyId and Annotations.
+  rpc Decrypt(DecryptRequest) returns (DecryptResponse);
+}
+
+message StatusRequest {}
+
+message StatusResponse {
+  string version = 1;
+  string healthz = 2;
+  string key_id = 3;
+  string provider = 4;
+}
+
+message EncryptRequest {
+  bytes plaintext = 1;
+  string uid = 2;
+}
+
+message EncryptResponse {
+  bytes ciphertext = 1;
+  string key_id = 2;
+  map<string, bytes> annotations = 3;
+}
+
+message DecryptRequest {
+  bytes ciphertext = 1;
+  string key_id = 2;
+  map<string, bytes> annotations = 3;
+  string uid = 4;
+}
+
+message DecryptResponse {
+  bytes plaintext = 1;
+}

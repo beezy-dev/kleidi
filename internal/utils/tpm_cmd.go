@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 
-	tpm2provider "github.com/beezy-dev/kleidi/internal/providers/tpm2"
+	tpm2provider "github.com/beezy-dev/kleidi/v2/internal/providers/tpm2"
 )
 
 // RunTPMSubcommand executes operational TPM 2.0 CLI subcommands (`kleidi tpm ...`).

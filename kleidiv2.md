@@ -1,7 +1,7 @@
 # Kleidi v2 Architecture, KMSv2 Compliance Audit & Implementation Plan
 
 > **Status:** 2-Part Delivery Plan — Part 1 (`v1.3.0` hardening — **Completed** @ tag `v1.3.0` / `f10d7ef`, maintenance branch `release-1.3`) & Part 2 (`v2.0` architecture — **Active** on branch `dev/v2`)  
-> **Repository Baseline:** Audit baseline `58b279c` → Part 1 released at `v1.3.0` (`f10d7ef`; QA evidence in [qa-0682827.md](qa-0682827.md))  
+> **Repository Baseline:** Audit baseline `58b279c` → Part 1 released at `v1.3.0` (`f10d7ef`; QA evidence in [docs/qa/qa-0682827.md](docs/qa/qa-0682827.md))  
 > **Companion Document:** [# Kleidi Deployment Strategy Analysis.md](%23%20Kleidi%20Deployment%20Strategy%20Analysis.md)
 
 ---
@@ -274,7 +274,7 @@ deploy/
 
 ### Part 1 — `v1.3.0` Hardening & Maintenance Release (**Completed** @ `f10d7ef`)
 
-- **Delivered:** `feat/v1.3.0-hardening` merged into `main` (`f10d7ef`), annotated tag `v1.3.0` pushed, maintenance branch `release-1.3` created (per [docs/security.md](docs/security.md#L24-L30)), and `vault-v1.3.0` / `hsm-v1.3.0` / `kleidi-kms-init:hsm-v1.3.0` (+ `*-latest`) images pushed to `ghcr.io`. Full E2E QA and `gosec` verification recorded in [qa-0682827.md](qa-0682827.md).
+- **Delivered:** `feat/v1.3.0-hardening` merged into `main` (`f10d7ef`), annotated tag `v1.3.0` pushed, maintenance branch `release-1.3` created (per [docs/security.md](docs/security.md#L24-L30)), and `vault-v1.3.0` / `hsm-v1.3.0` / `kleidi-kms-init:hsm-v1.3.0` (+ `*-latest`) images pushed to `ghcr.io`. Full E2E QA and `gosec` verification recorded in [docs/qa/qa-0682827.md](docs/qa/qa-0682827.md).
 
 #### Tier 1 — Drop-In Code Backports (Completed)
 1. **Fix `LatestKeyID` data race** ([internal/providers/hvault.go](internal/providers/hvault.go)): protected `s.LatestKeyID` with `keyMu sync.RWMutex` (`getLatestKeyID`/`setLatestKeyID`).
@@ -298,14 +298,14 @@ deploy/
 
 - **Branching & Go Module Strategy:** Active on `dev/v2` (branched off `v1.3.0` / `f10d7ef`). Land phased feature branches (`v2/phase-1-core-provider`, `v2/phase-2-tpm2-primary`, `v2/phase-3-systemd-containers`, `v2/phase-4-standalone-linux`) while maintaining `release-1.3` for `v1.3.x` CVE patches. Update `go.mod` to `module github.com/beezy-dev/kleidi/v2` when cutting `v2.0.0`, then merge `dev/v2` → `main`.
 
-#### Phase 1 — Core Provider Abstraction & KMSv2 Resilience (`v2.0-alpha`, `v2/phase-1-core-provider`, ~1–2 weeks)
+#### Phase 1 — Core Provider Abstraction & KMSv2 Resilience (`v2.0-alpha`, `v2/phase-1-core-provider`, **Implemented**)
 - Introduce `core.Provider` interface and refactor [internal/utils/startprovider.go](internal/utils/startprovider.go) (single server runner, consistent socket watchdog, active `-debugmode` wiring, explicit `0600`/`0660` socket permissions).
 - Replace `zap.L().Fatal` inside `hvault` with typed errors and degraded `healthz: "nok"` reporting; move token renewal into a background `LifetimeWatcher` loop; make `Status()` lightweight and non-fatal.
 - Enhance `pkcs11` provider: store/close `crypto11.Context`, implement real HSM health checks in `Status()`, support multi-key label rotation (`Encrypt` with active key, `Decrypt` by `req.KeyID`).
 - Add Prometheus `/metrics` and OpenTelemetry gRPC trace propagation (`otelgrpc`).
 - **QA Gate:** Race-stress unit tests, KMSv2 gRPC contract suite, and `kube-apiserver` + `etcd` E2E encryption + key rotation for both Vault and SoftHSM.
 
-#### Phase 2 — TPM 2.0 First-Class Provider & Vault/HSM Replacement Evaluation (`v2.0-beta`, `v2/phase-2-tpm2-primary`, ~3–4 weeks — **Elevated**)
+#### Phase 2 — TPM 2.0 First-Class Provider & Vault/HSM Replacement Evaluation (`v2.0-beta`, `v2/phase-2-tpm2-primary`, **Implemented**)
 - Implement `internal/providers/tpm2` using Apache-2.0 `github.com/google/go-tpm` (`CGO_ENABLED=0`) against `/dev/tpmrm0` (replacing stubs in [internal/providers/tpm2.go](internal/providers/tpm2.go)):
   - SRK persistence, hardware-backed sealed AES-GCM KEK management, real `Status()` TPM health/readiness check, and versioned key rotation (`Encrypt` active `KeyID`, `Decrypt` by `req.KeyID`).
   - Default non-PCR-brittle policy (`SRK + authValue`) with opt-in Secure Boot PCR 7 / `TPM2_PolicyAuthorize` support (ADR-8).
@@ -321,11 +321,11 @@ deploy/
 - Extended [.github/workflows/ci.yml](.github/workflows/ci.yml) and added [.github/workflows/release.yml](.github/workflows/release.yml): multi-arch (`amd64`/`arm64`) OCI images, `syft` SPDX SBOM, keyless OIDC Cosign signing, `ubuntu-latest` `systemd` + `swtpm` `.deb` verification, and Grype container scans.
 - **QA Gate:** `grype docker-archive:` reports 0 Critical/High fixed CVEs across all OCI images; `CGO_ENABLED=0` + `CGO_ENABLED=1` builds, `.deb`/`.rpm`/`.tar.gz` packaging, pure-Go TPM 2.0 distroless container, `sd_notify`, and K8s KMSv2 E2E all pass cleanly.
 
-#### Phase 4 — Standalone Linux Mode & `v2.0 GA` (`v2/phase-4-standalone-linux`, ~2–3 weeks)
-- Implement the standalone Linux API adapter (ADR-1) and CLI subcommands (`kleidi encrypt`/`decrypt`) across `tpm2`, `hvault`, and `pkcs11` backends.
-- Add Vault dynamic TLS client cert reload (`GetClientCertificate`) and optional AppRole auth.
-- Bump `go.mod` module path to `github.com/beezy-dev/kleidi/v2`, finalize docs/migration guides, and cut `v2.0.0`.
-- **QA Gate:** Full Kubernetes `v1.37+` KMSv2 regression suite + standalone Linux CLI/daemon + TPM 2.0 E2E pass cleanly.
+#### Phase 4 — Standalone Linux Mode & `v2.0 GA` (`v2/phase-4-standalone-linux`, **Implemented**)
+- Added the standalone Linux gRPC API ([api/crypto/v1/crypto.proto](api/crypto/v1/crypto.proto), `kleidi.crypto.v1.CryptoService`), [internal/server/crypto/server.go](internal/server/crypto/server.go), selectable daemon modes (`-mode=kmsv2|standalone|both`), and CLI subcommands (`status`, `encrypt`, `decrypt` in [internal/utils/crypto_cmd.go](internal/utils/crypto_cmd.go)) supporting daemon Unix socket and direct provider modes across `tpm2`, `hvault`, and `softhsm`.
+- Added Vault dynamic TLS client certificate reload ([internal/providers/tls_reload.go](internal/providers/tls_reload.go), `GetClientCertificate` + idle connection closing) and optional AppRole auth (`"authmethod": "approle"` in [internal/providers/hauthprovider.go](internal/providers/hauthprovider.go)).
+- Bumped `go.mod` module path to `github.com/beezy-dev/kleidi/v2`, added [docs/standalone.md](docs/standalone.md), [docs/migration-v2.md](docs/migration-v2.md), and [configuration/kleidi/vault-approle-config.json](configuration/kleidi/vault-approle-config.json), and updated [scripts/generate-notice.sh](scripts/generate-notice.sh).
+- **QA Gate:** Full 8-phase E2E QA (`make qa`), `CGO_ENABLED=0` & `-race` tests, `gosec` (`Issues: 0`), `grype`, Kubernetes `v1.37.0` KMSv2 regression, standalone Linux CLI/daemon, Vault AppRole & live mTLS cert rotation all pass cleanly.
 
 #### Phase 5 — Ecosystem Extensions (`v2.1+`, future)
 - Cloud KMS backends (AWS KMS, Azure Key Vault, GCP KMS) and Delinea integration.

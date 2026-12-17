@@ -11,9 +11,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/beezy-dev/kleidi/internal/core"
-	"github.com/beezy-dev/kleidi/internal/observability"
-	"github.com/beezy-dev/kleidi/internal/systemd"
+	cryptov1 "github.com/beezy-dev/kleidi/v2/api/crypto/v1"
+	"github.com/beezy-dev/kleidi/v2/internal/core"
+	"github.com/beezy-dev/kleidi/v2/internal/observability"
+	cryptosrv "github.com/beezy-dev/kleidi/v2/internal/server/crypto"
+	"github.com/beezy-dev/kleidi/v2/internal/systemd"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	kmsapi "k8s.io/kms/apis/v2"
@@ -25,6 +27,14 @@ const (
 	defaultRequestTimeout                  = 10 * time.Second
 	defaultSocketCheckInterval             = 10 * time.Second
 	shutdownGracePeriod                    = 5 * time.Second
+	maxStandaloneGRPCMsgBytes              = 24 * 1024 * 1024 // 24 MiB (covers 16 MiB plaintext + ciphertext/envelope overhead)
+
+	// ModeKMSv2 serves only the Kubernetes KMSv2 gRPC service (default).
+	ModeKMSv2 = "kmsv2"
+	// ModeStandalone serves only the standalone Linux kleidi.crypto.v1.CryptoService API.
+	ModeStandalone = "standalone"
+	// ModeBoth serves both KMSv2 and kleidi.crypto.v1.CryptoService on the same Unix socket.
+	ModeBoth = "both"
 )
 
 // ErrSocketRemoved indicates the Unix domain socket file disappeared while serving.
@@ -38,6 +48,7 @@ type Config struct {
 	SocketCheckInterval time.Duration
 	Metrics             *observability.Metrics
 	NotifyFunc          func(state string) (bool, error)
+	Mode                string
 }
 
 // Server adapts a core.Provider to the Kubernetes KMSv2 gRPC API.
@@ -66,6 +77,14 @@ func NewServer(provider core.Provider, cfg Config) (*Server, error) {
 	}
 	if cfg.NotifyFunc == nil {
 		cfg.NotifyFunc = systemd.Notify
+	}
+	if cfg.Mode == "" {
+		cfg.Mode = ModeKMSv2
+	}
+	switch cfg.Mode {
+	case ModeKMSv2, ModeStandalone, ModeBoth:
+	default:
+		return nil, fmt.Errorf("unsupported server mode %q", cfg.Mode)
 	}
 	return &Server{
 		provider: provider,
@@ -185,8 +204,22 @@ func (s *Server) Run(ctx context.Context) error {
 		defer func() { _ = os.Remove(s.cfg.Address) }()
 	}
 
-	grpcSrv := grpc.NewServer(grpc.StatsHandler(observability.NewGRPCServerHandler()))
-	kmsapi.RegisterKeyManagementServiceServer(grpcSrv, s)
+	grpcOpts := []grpc.ServerOption{
+		grpc.StatsHandler(observability.NewGRPCServerHandler()),
+	}
+	if s.cfg.Mode == ModeStandalone || s.cfg.Mode == ModeBoth {
+		grpcOpts = append(grpcOpts,
+			grpc.MaxRecvMsgSize(maxStandaloneGRPCMsgBytes),
+			grpc.MaxSendMsgSize(maxStandaloneGRPCMsgBytes),
+		)
+	}
+	grpcSrv := grpc.NewServer(grpcOpts...)
+	if s.cfg.Mode == ModeKMSv2 || s.cfg.Mode == ModeBoth {
+		kmsapi.RegisterKeyManagementServiceServer(grpcSrv, s)
+	}
+	if s.cfg.Mode == ModeStandalone || s.cfg.Mode == ModeBoth {
+		cryptov1.RegisterCryptoServiceServer(grpcSrv, cryptosrv.NewServer(s.provider, s.cfg.RequestTimeout, s.cfg.Metrics))
+	}
 
 	runCtx, cancelRun := context.WithCancelCause(ctx)
 	defer cancelRun(nil)

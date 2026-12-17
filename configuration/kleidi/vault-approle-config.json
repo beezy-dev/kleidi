@@ -1,0 +1,11 @@
+{
+  "namespace": "",
+  "transitkey": "kleidi",
+  "address": "https://127.0.0.1:8200",
+  "transitpath": "transit",
+  "authmethod": "approle",
+  "authpath": "approle",
+  "caCert": "/etc/kleidi/tls/ca.crt",
+  "appRoleRoleIdFile": "/etc/kleidi/vault/role_id",
+  "appRoleSecretIdFile": "/etc/kleidi/vault/secret_id"
+}

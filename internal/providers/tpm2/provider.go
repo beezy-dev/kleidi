@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/beezy-dev/kleidi/internal/core"
+	"github.com/beezy-dev/kleidi/v2/internal/core"
 	"github.com/google/go-tpm/tpm2"
 	"github.com/google/go-tpm/tpm2/transport"
 	"go.uber.org/zap"

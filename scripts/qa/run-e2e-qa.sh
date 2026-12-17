@@ -22,6 +22,7 @@ CONTAINERS=(
   kleidi-k8s-vault-qa
   kleidi-k8s-softhsm-qa
   kleidi-pure-tpm2-qa
+  vault-phase8-qa
 )
 
 SWTPM_CTRLS=()
@@ -1003,6 +1004,210 @@ echo "$DEB_CONTENTS" | grep -q './usr/libexec/kleidi/init-softhsm.sh'
 PKG_LS_SUMMARY="$(ls -lh "$WORKDIR/pkg-dist" | grep 'kleidi_' | awk '{print $9 " (" $5 ")"}' | paste -sd ', ' -)"
 [[ ! -e "$ROOT_DIR/dist" ]]
 
+echo "==> [Phase 8] Standalone Linux (kleidi.crypto.v1), CLI encrypt/decrypt/status, Dual Mode, Vault AppRole & Dynamic Cert Reload"
+mkdir -p "$WORKDIR/phase8/tls" "$WORKDIR/phase8/cfg"
+chmod 0777 "$WORKDIR/phase8" "$WORKDIR/phase8/tls" "$WORKDIR/phase8/cfg"
+
+# Binary payload for standalone daemon & direct CLI round-trip
+printf '\x00\x01\xfe\xffkleidi-v2-standalone-payload' > "$WORKDIR/phase8/secret.bin"
+
+"$KLEIDI_PURE_BIN" -mode=standalone -provider=tpm2 -configfile="$WORKDIR/phase7/tpm-host.json" \
+  -listen="unix://$WORKDIR/phase8/standalone.sock" -socket-mode=0600 \
+  >"$WORKDIR/phase8/standalone-tpm.log" 2>&1 &
+P8_TPM_PID=$!
+HOST_PIDS+=("$P8_TPM_PID")
+wait_for_socket "$WORKDIR/phase8/standalone.sock"
+
+P8_TPM_STATUS="$("$KLEIDI_PURE_BIN" status -socket="$WORKDIR/phase8/standalone.sock")"
+echo "$P8_TPM_STATUS" | grep -q 'provider=tpm2'
+echo "$P8_TPM_STATUS" | grep -q 'healthz=ok'
+
+"$KLEIDI_PURE_BIN" encrypt -socket="$WORKDIR/phase8/standalone.sock" \
+  -in="$WORKDIR/phase8/secret.bin" -out="$WORKDIR/phase8/secret.enc.json"
+[[ "$(stat -c '%a' "$WORKDIR/phase8/secret.enc.json")" == "600" ]]
+
+"$KLEIDI_PURE_BIN" decrypt -socket="$WORKDIR/phase8/standalone.sock" \
+  -in="$WORKDIR/phase8/secret.enc.json" -out="$WORKDIR/phase8/secret.dec.bin"
+cmp -s "$WORKDIR/phase8/secret.bin" "$WORKDIR/phase8/secret.dec.bin"
+
+kill -TERM "$P8_TPM_PID"
+set +e; wait "$P8_TPM_PID"; P8_TPM_EXIT=$?; set -e
+HOST_PIDS=()
+[[ "$P8_TPM_EXIT" == "0" ]]
+
+# Direct provider mode (-provider without daemon) must decrypt the daemon's envelope cleanly
+"$KLEIDI_PURE_BIN" decrypt -provider=tpm2 -configfile="$WORKDIR/phase7/tpm-host.json" \
+  -in="$WORKDIR/phase8/secret.enc.json" -out="$WORKDIR/phase8/direct.dec.bin"
+cmp -s "$WORKDIR/phase8/secret.bin" "$WORKDIR/phase8/direct.dec.bin"
+
+# Dual mode (-mode=both) serves KMSv2 and kleidi.crypto.v1 on the same Unix socket
+"$KLEIDI_PURE_BIN" -mode=both -provider=tpm2 -configfile="$WORKDIR/phase7/tpm-host.json" \
+  -listen="unix://$WORKDIR/phase8/both.sock" -socket-mode=0600 \
+  >"$WORKDIR/phase8/both.log" 2>&1 &
+P8_BOTH_PID=$!
+HOST_PIDS+=("$P8_BOTH_PID")
+wait_for_socket "$WORKDIR/phase8/both.sock"
+
+P8_BOTH_KMS="$("$KMSCLIENT" -socket="$WORKDIR/phase8/both.sock" -mode=status)"
+echo "$P8_BOTH_KMS" | grep -q 'healthz=ok'
+"$KLEIDI_PURE_BIN" decrypt -socket="$WORKDIR/phase8/both.sock" \
+  -in="$WORKDIR/phase8/secret.enc.json" -out="$WORKDIR/phase8/both.dec.bin"
+cmp -s "$WORKDIR/phase8/secret.bin" "$WORKDIR/phase8/both.dec.bin"
+
+kill -TERM "$P8_BOTH_PID"
+set +e; wait "$P8_BOTH_PID"; P8_BOTH_EXIT=$?; set -e
+HOST_PIDS=()
+[[ "$P8_BOTH_EXIT" == "0" ]]
+
+# Vault AppRole + Dynamic TLS client cert reload E2E against real HashiCorp Vault container
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "$WORKDIR/phase8/tls/ca.key" -out "$WORKDIR/phase8/tls/ca.crt" -days 2 -subj "/CN=kleidi-p8-ca" 2>/dev/null
+cat > "$WORKDIR/phase8/tls/ext.cnf" <<'EOF'
+subjectAltName=DNS:localhost,IP:127.0.0.1
+extendedKeyUsage=serverAuth,clientAuth
+EOF
+openssl req -newkey rsa:2048 -nodes -keyout "$WORKDIR/phase8/tls/server.key" -out "$WORKDIR/phase8/tls/server.csr" -subj "/CN=localhost" 2>/dev/null
+openssl x509 -req -in "$WORKDIR/phase8/tls/server.csr" -CA "$WORKDIR/phase8/tls/ca.crt" -CAkey "$WORKDIR/phase8/tls/ca.key" -CAcreateserial -out "$WORKDIR/phase8/tls/server.crt" -days 2 -extfile "$WORKDIR/phase8/tls/ext.cnf" 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -keyout "$WORKDIR/phase8/tls/client1.key" -out "$WORKDIR/phase8/tls/client1.csr" -subj "/CN=kleidi-v1" 2>/dev/null
+openssl x509 -req -in "$WORKDIR/phase8/tls/client1.csr" -CA "$WORKDIR/phase8/tls/ca.crt" -CAkey "$WORKDIR/phase8/tls/ca.key" -CAcreateserial -out "$WORKDIR/phase8/tls/client1.crt" -days 2 -extfile "$WORKDIR/phase8/tls/ext.cnf" 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -keyout "$WORKDIR/phase8/tls/client2.key" -out "$WORKDIR/phase8/tls/client2.csr" -subj "/CN=kleidi-v2" 2>/dev/null
+openssl x509 -req -in "$WORKDIR/phase8/tls/client2.csr" -CA "$WORKDIR/phase8/tls/ca.crt" -CAkey "$WORKDIR/phase8/tls/ca.key" -CAcreateserial -out "$WORKDIR/phase8/tls/client2.crt" -days 2 -extfile "$WORKDIR/phase8/tls/ext.cnf" 2>/dev/null
+chmod 0644 "$WORKDIR/phase8/tls/"*
+
+cat > "$WORKDIR/phase8/cfg/vault.hcl" <<'EOF'
+storage "inmem" {}
+listener "tcp" {
+  address                        = "127.0.0.1:18202"
+  tls_cert_file                  = "/vault/tls/server.crt"
+  tls_key_file                   = "/vault/tls/server.key"
+  tls_client_ca_file             = "/vault/tls/ca.crt"
+}
+disable_mlock = true
+EOF
+
+podman run -d --name vault-phase8-qa --network=host \
+  -v "$WORKDIR/phase8/tls:/vault/tls:ro,Z" \
+  -v "$WORKDIR/phase8/cfg:/vault/cfg:ro,Z" \
+  docker.io/hashicorp/vault:latest vault server -config=/vault/cfg/vault.hcl
+
+for _ in $(seq 1 40); do
+  if curl -sk --cacert "$WORKDIR/phase8/tls/ca.crt" https://127.0.0.1:18202/v1/sys/seal-status >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.5
+done
+
+P8_INIT_JSON="$(podman exec -e VAULT_ADDR=https://127.0.0.1:18202 -e VAULT_CACERT=/vault/tls/ca.crt vault-phase8-qa vault operator init -key-shares=1 -key-threshold=1 -format=json)"
+P8_UNSEAL="$(echo "$P8_INIT_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["unseal_keys_b64"][0])')"
+P8_TOKEN="$(echo "$P8_INIT_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["root_token"])')"
+podman exec -e VAULT_ADDR=https://127.0.0.1:18202 -e VAULT_CACERT=/vault/tls/ca.crt vault-phase8-qa vault operator unseal "$P8_UNSEAL" >/dev/null
+
+podman exec -i -e VAULT_ADDR=https://127.0.0.1:18202 -e VAULT_CACERT=/vault/tls/ca.crt -e VAULT_TOKEN="$P8_TOKEN" vault-phase8-qa sh -c '
+  vault secrets enable transit
+  vault write -f transit/keys/kleidi
+  vault policy write kleidi - <<EOP
+path "transit/encrypt/kleidi" { capabilities = ["update"] }
+path "transit/decrypt/kleidi" { capabilities = ["update"] }
+path "transit/keys/kleidi"    { capabilities = ["read"] }
+path "auth/token/lookup-self" { capabilities = ["read"] }
+path "auth/token/renew-self"  { capabilities = ["update"] }
+EOP
+  vault auth enable approle
+  vault write auth/approle/role/kleidi-app token_policies=kleidi token_ttl=60s token_max_ttl=120s
+  vault auth enable -path=certauth cert
+  vault write auth/certauth/certs/kleidi display_name=kleidi certificate=@/vault/tls/ca.crt token_policies=kleidi token_ttl=60s token_max_ttl=120s
+' >/dev/null
+
+podman exec -e VAULT_ADDR=https://127.0.0.1:18202 -e VAULT_CACERT=/vault/tls/ca.crt -e VAULT_TOKEN="$P8_TOKEN" \
+  vault-phase8-qa vault read -field=role_id auth/approle/role/kleidi-app/role-id > "$WORKDIR/phase8/role_id"
+podman exec -e VAULT_ADDR=https://127.0.0.1:18202 -e VAULT_CACERT=/vault/tls/ca.crt -e VAULT_TOKEN="$P8_TOKEN" \
+  vault-phase8-qa vault write -f -field=secret_id auth/approle/role/kleidi-app/secret-id > "$WORKDIR/phase8/secret_id"
+chmod 0600 "$WORKDIR/phase8/role_id" "$WORKDIR/phase8/secret_id"
+
+cat > "$WORKDIR/phase8/cfg/approle.json" <<EOF
+{
+  "transitkey": "kleidi",
+  "address": "https://127.0.0.1:18202",
+  "transitpath": "transit",
+  "authmethod": "approle",
+  "authpath": "approle",
+  "caCert": "$WORKDIR/phase8/tls/ca.crt",
+  "appRoleRoleIdFile": "$WORKDIR/phase8/role_id",
+  "appRoleSecretIdFile": "$WORKDIR/phase8/secret_id"
+}
+EOF
+
+"$KLEIDI_PURE_BIN" -mode=standalone -provider=hvault -configfile="$WORKDIR/phase8/cfg/approle.json" \
+  -listen="unix://$WORKDIR/phase8/approle.sock" -socket-mode=0600 \
+  >"$WORKDIR/phase8/approle.log" 2>&1 &
+P8_APPROLE_PID=$!
+HOST_PIDS+=("$P8_APPROLE_PID")
+wait_for_socket "$WORKDIR/phase8/approle.sock"
+
+P8_APPROLE_STATUS="$("$KLEIDI_PURE_BIN" status -socket="$WORKDIR/phase8/approle.sock")"
+echo "$P8_APPROLE_STATUS" | grep -q 'provider=hvault'
+echo "$P8_APPROLE_STATUS" | grep -q 'healthz=ok'
+"$KLEIDI_PURE_BIN" encrypt -socket="$WORKDIR/phase8/approle.sock" \
+  -in="$WORKDIR/phase8/secret.bin" -out="$WORKDIR/phase8/approle.enc.json"
+"$KLEIDI_PURE_BIN" decrypt -socket="$WORKDIR/phase8/approle.sock" \
+  -in="$WORKDIR/phase8/approle.enc.json" -out="$WORKDIR/phase8/approle.dec.bin"
+cmp -s "$WORKDIR/phase8/secret.bin" "$WORKDIR/phase8/approle.dec.bin"
+
+kill -TERM "$P8_APPROLE_PID"
+set +e; wait "$P8_APPROLE_PID"; P8_APPROLE_EXIT=$?; set -e
+HOST_PIDS=()
+[[ "$P8_APPROLE_EXIT" == "0" ]]
+
+# Dynamic TLS client certificate reload without restart
+cp "$WORKDIR/phase8/tls/client1.crt" "$WORKDIR/phase8/tls/active.crt"
+cp "$WORKDIR/phase8/tls/client1.key" "$WORKDIR/phase8/tls/active.key"
+chmod 0600 "$WORKDIR/phase8/tls/active.crt" "$WORKDIR/phase8/tls/active.key"
+
+cat > "$WORKDIR/phase8/cfg/cert-reload.json" <<EOF
+{
+  "transitkey": "kleidi",
+  "vaultrole": "kleidi",
+  "address": "https://127.0.0.1:18202",
+  "transitpath": "transit",
+  "authmethod": "cert",
+  "authpath": "certauth",
+  "caCert": "$WORKDIR/phase8/tls/ca.crt",
+  "clientCert": "$WORKDIR/phase8/tls/active.crt",
+  "clientKey": "$WORKDIR/phase8/tls/active.key"
+}
+EOF
+
+"$KLEIDI_PURE_BIN" -mode=standalone -provider=hvault -configfile="$WORKDIR/phase8/cfg/cert-reload.json" \
+  -listen="unix://$WORKDIR/phase8/cert-reload.sock" -socket-mode=0600 \
+  >"$WORKDIR/phase8/cert-reload.log" 2>&1 &
+P8_CERT_PID=$!
+HOST_PIDS+=("$P8_CERT_PID")
+wait_for_socket "$WORKDIR/phase8/cert-reload.sock"
+
+"$KLEIDI_PURE_BIN" encrypt -socket="$WORKDIR/phase8/cert-reload.sock" \
+  -in="$WORKDIR/phase8/secret.bin" -out="$WORKDIR/phase8/cert1.enc.json"
+
+cp "$WORKDIR/phase8/tls/client2.crt" "$WORKDIR/phase8/tls/active.crt"
+cp "$WORKDIR/phase8/tls/client2.key" "$WORKDIR/phase8/tls/active.key"
+python3 - "$WORKDIR/phase8/tls/active.crt" "$WORKDIR/phase8/tls/active.key" <<'PYEOF'
+import os, sys, time
+t = time.time() + 2
+for p in sys.argv[1:]:
+    os.utime(p, (t, t))
+PYEOF
+
+P8_CERT_STATUS="$("$KLEIDI_PURE_BIN" status -socket="$WORKDIR/phase8/cert-reload.sock")"
+echo "$P8_CERT_STATUS" | grep -q 'healthz=ok'
+"$KLEIDI_PURE_BIN" decrypt -socket="$WORKDIR/phase8/cert-reload.sock" \
+  -in="$WORKDIR/phase8/cert1.enc.json" -out="$WORKDIR/phase8/cert1.dec.bin"
+cmp -s "$WORKDIR/phase8/secret.bin" "$WORKDIR/phase8/cert1.dec.bin"
+grep -q 'Reloaded Vault TLS client certificate' "$WORKDIR/phase8/cert-reload.log"
+
+kill -TERM "$P8_CERT_PID"
+set +e; wait "$P8_CERT_PID"; P8_CERT_EXIT=$?; set -e
+HOST_PIDS=()
+[[ "$P8_CERT_EXIT" == "0" ]]
+podman rm -f vault-phase8-qa >/dev/null
+
 # Cleanup before final verification checks
 cleanup_containers
 for img in "${TEMP_IMAGES[@]}"; do
@@ -1050,6 +1255,7 @@ cat > "$REPORT_FILE" <<EOF
 | Phase 5 | Kubernetes \`v1.37.0\` + \`etcd\` \`3.7.0-0\` + SoftHSM & CLI flag validation | **PASS** | \`etcd\` encrypted with zero plaintext; \`kubectl\` decrypted both Secrets; malformed CLI flags/modes rejected cleanly without panic; clean shutdown \`ExitCode=${K8S_HSM_EXIT}\` |
 | Phase 6 | TPM 2.0 (\`swtpm\`) KMSv2 E2E, HA \`Duplicate\`/\`Import\`, DR escrow & Kubernetes encryption | **PASS** | Socket mode \`${TPM2_SOCK_MODE}\`, \`/metrics\` & \`/healthz=${TPM2_HEALTHZ_OUT}\`, HA \`node1\`->\`node2\` duplicate+import, DR escrow recover, rotated key \`${TPM2_KEY_V2}\` verified in \`etcd\` & \`kubectl\`, clean shutdown \`ExitCode=${K8S_TPM2_EXIT}\` |
 | Phase 7 | Hardened distroless TPM2 container, \`sd_notify\`, \`init-softhsm.sh\` & \`.deb\`/\`.rpm\`/\`.tar.gz\` packages | **PASS** | Non-root distroless (\`${PURE_IMG_SIZE}\`B) + \`swtpm\` KMSv2 PASS (\`ExitCode=${PURE_TPM_EXIT}\`); \`sd_notify\` \`${SD_NOTIFY_EVENTS}\`; idempotent \`init-softhsm.sh\`; \`SHA256SUMS\` + \`dpkg-deb\` verified (\`amd64\`/\`arm64\`) |
+| Phase 8 | Standalone Linux (\`kleidi.crypto.v1\`), CLI \`encrypt\`/\`decrypt\`/\`status\`, \`-mode=both\`, Vault AppRole & live mTLS cert reload | **PASS** | Standalone + direct TPM2 & \`-mode=both\` round-trips PASS (\`ExitCode=${P8_TPM_EXIT}/${P8_BOTH_EXIT}\`); Vault AppRole PASS (\`ExitCode=${P8_APPROLE_EXIT}\`); live \`client1\`->\`client2\` TLS reload logged & verified (\`ExitCode=${P8_CERT_EXIT}\`) |
 
 ---
 
@@ -1145,6 +1351,20 @@ pure_nocgo_softhsm_guard=$(echo "$CLI_PURE_NOCGO" | tail -n 1)
 sd_notify_events=${SD_NOTIFY_EVENTS}
 init_softhsm_idempotent=${INIT_SECOND_OUT}
 packages=${PKG_LS_SUMMARY}
+\`\`\`
+
+### Phase 8 — Standalone Linux (\`kleidi.crypto.v1\`), CLI, Dual Mode, Vault AppRole & Dynamic Cert Reload
+
+\`\`\`text
+standalone_tpm2_status=${P8_TPM_STATUS}
+standalone_tpm2_exit=${P8_TPM_EXIT}
+dual_mode_kms_status=${P8_BOTH_KMS}
+dual_mode_exit=${P8_BOTH_EXIT}
+vault_approle_status=${P8_APPROLE_STATUS}
+vault_approle_exit=${P8_APPROLE_EXIT}
+vault_cert_reload_status=${P8_CERT_STATUS}
+vault_cert_reload_log=Reloaded Vault TLS client certificate
+vault_cert_reload_exit=${P8_CERT_EXIT}
 \`\`\`
 
 ### CLI Negative Checks (no panics)

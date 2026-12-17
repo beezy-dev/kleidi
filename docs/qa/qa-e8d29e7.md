@@ -3,7 +3,7 @@
 - **Commit:** `e8d29e75c8e8cd75eaea2d04571b8d24c0e8aacb` (`e8d29e7`)
 - **Branch:** `v2/phase-1-core-provider`
 - **Date:** 2026-12-17
-- **Harness:** [scripts/qa/run-e2e-qa.sh](scripts/qa/run-e2e-qa.sh) & [scripts/qa/kmsclient/main.go](scripts/qa/kmsclient/main.go)
+- **Harness:** [scripts/qa/run-e2e-qa.sh](../../scripts/qa/run-e2e-qa.sh) & [scripts/qa/kmsclient/main.go](../../scripts/qa/kmsclient/main.go)
 - **Overall Verdict:** **PASS**
 
 ## Environment & Component Versions
@@ -38,7 +38,7 @@
 
 - **`make vet`**: exited `0`
 - **`make gosec`**: `Issues : [1;32m0[0m`
-- **`./scripts/generate-notice.sh --check`**: exited `0` ([NOTICE](NOTICE))
+- **`./scripts/generate-notice.sh --check`**: exited `0` ([NOTICE](../../NOTICE))
 - **`go test -count=1 -race -v -cover ./...`**:
   - ?   	github.com/beezy-dev/kleidi/internal/core	[no test files]
   - ok  	github.com/beezy-dev/kleidi/internal/logger	1.029s	coverage: 100.0% of statements

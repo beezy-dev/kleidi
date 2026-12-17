@@ -1,4 +1,7 @@
 ---
+# Kind / single-node Vault Kubernetes-auth Pod example.
+# Note: Kubernetes ServiceAccount auth requires a live kube-apiserver; for cold-boot control planes
+# use mTLS cert auth (deploy/k8s/vault-static-pod.yaml) or host systemd (docs/systemd.md).
 apiVersion: v1
 kind: Pod
 metadata:
@@ -8,15 +11,30 @@ metadata:
     tier: control-plane
     component: kleidi-kms-plugin
 spec:
-  serviceAccount: kleidi-vault-auth
+  serviceAccountName: kleidi-vault-auth
   hostNetwork: true
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
   containers:
     - name: kleidi-kms-plugin
-      image: ghcr.io/beezy-dev/kleidi-kms-plugin:vault-dev
+      image: ghcr.io/beezy-dev/kleidi-kms-plugin:pure-latest
       imagePullPolicy: Always
       args:
         - -provider=hvault
-        - -debugmode=true
+        - -configfile=/opt/kleidi/config.json
+        - -listen=unix:///tmp/kleidi/kleidi-kms-plugin.socket
+        - -socket-mode=0600
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
       resources:
         limits:
           cpu: 300m
@@ -24,18 +42,20 @@ spec:
       volumeMounts:
         - name: token
           mountPath: /var/run/secrets/kubernetes.io/serviceaccount/
+          readOnly: true
         - name: sock
           mountPath: /tmp/kleidi
         - name: kleidi-config
           mountPath: /opt/kleidi/config.json
+          readOnly: true
   volumes:
     - name: token
       projected:
         sources:
-        - serviceAccountToken:
-            path: token
-            expirationSeconds: 7200
-            audience: vault
+          - serviceAccountToken:
+              path: token
+              expirationSeconds: 7200
+              audience: vault
     - name: sock
       hostPath:
         path: /tmp/kleidi

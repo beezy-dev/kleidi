@@ -5,7 +5,7 @@ package providers
 import (
 	"errors"
 
-	"github.com/beezy-dev/kleidi/internal/core"
+	"github.com/beezy-dev/kleidi/v2/internal/core"
 )
 
 // ErrPKCS11Unsupported is returned when SoftHSM / PKCS#11 is requested in a pure-Go (!cgo) binary.

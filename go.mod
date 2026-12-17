@@ -1,4 +1,4 @@
-module github.com/beezy-dev/kleidi
+module github.com/beezy-dev/kleidi/v2
 
 go 1.27.5
 

@@ -1,15 +1,16 @@
-# Example config to run kleidi with cert auth in standalone docker container
-# Before starting, do not forget to configure auth/cert in Vault with the generated intermediate CA cert.
-# File kleidi.env is used to populate env variables that are being read by cert auth from the container.
-# Adjust to your local configuration.
-#!/usr/bin/bash
-docker run -d --privileged --restart always \
+#!/usr/bin/env bash
+# Example script to run Kleidi with Vault mTLS cert auth in a standalone non-root container (UID/GID 65532).
+# Before starting, configure auth/cert in Vault and ensure /etc/kleidi/tls/* are readable by UID/GID 65532.
+set -euo pipefail
+
+docker run -d --restart always \
   --net=host --name kleidi \
-  -v /etc/kleidi/vault-config-cert.json:/etc/kleidi/config.json \
+  --user 65532:65532 \
+  -v /etc/kleidi/vault-config-cert.json:/etc/kleidi/config.json:ro \
   -v /var/run/kleidi/:/var/run/kleidi/:rw \
-  -v /etc/kleidi/tls/vault-cert.pem:/etc/ssl/certs/vault-cert.pem \
-  -v /etc/kleidi/tls/clientcert-intermediate.pem:/etc/ssl/certs/clientcert-intermediate.pem \
-  -v /etc/kleidi/tls/clientkey-intermediate.pem:/etc/ssl/certs/clientkey-intermediate.pem \
+  -v /etc/kleidi/tls/ca.crt:/etc/ssl/certs/vault-cert.pem:ro \
+  -v /etc/kleidi/tls/client.crt:/etc/ssl/certs/clientcert-intermediate.pem:ro \
+  -v /etc/kleidi/tls/client.key:/etc/ssl/certs/clientkey-intermediate.pem:ro \
   --env-file /etc/kleidi/kleidi.env \
-  ghcr.io/beezy-dev/kleidi-kms-plugin:vault-latest \
-  -provider=hvault -configfile=/etc/kleidi/config.json -debugmode=true -listen=unix:///var/run/kleidi/kms.socket
+  ghcr.io/beezy-dev/kleidi-kms-plugin:pure-latest \
+  -provider=hvault -mode=standalone -configfile=/etc/kleidi/config.json -listen=unix:///var/run/kleidi/kms.socket -socket-mode=0600

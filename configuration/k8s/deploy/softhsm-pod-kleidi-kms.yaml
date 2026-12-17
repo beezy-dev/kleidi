@@ -1,4 +1,6 @@
 ---
+# Kind development SoftHSM Static Pod manifest.
+# For hardened production control-plane deployments, see deploy/k8s/softhsm-static-pod.yaml.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -9,46 +11,46 @@ metadata:
     component: kleidi-kms-plugin
 spec:
   hostNetwork: true
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
   initContainers:
-  - args:
-    - |
-      #!/bin/sh
-      set -e
-      set -x
-
-      # if token exists, skip initialization
-      if [ $(ls -1 /var/lib/softhsm/tokens | wc -l) -ge 1 ]; then
-        echo "Skipping initialization of softhsm"
-        exit 0
-      fi
-
-      mkdir -p /var/lib/softhsm/tokens
-      
-      TOKEN_LABEL=$(jq -r '.tokenLabel' /opt/kleidi/config.json)
-      PIN=$(jq -r '.pin' /opt/kleidi/config.json)
-      MODULE_PATH=$(jq -r '.path' /opt/kleidi/config.json)
-
-      softhsm2-util --init-token --free --label $TOKEN_LABEL --pin $PIN --so-pin $PIN
-      pkcs11-tool --module $MODULE_PATH --keygen --key-type aes:32 --pin $PIN --token-label $TOKEN_LABEL --label kleidi-kms-plugin
-
-      softhsm2-util --show-slots
-
-      ls -al /var/lib/softhsm/tokens
-    command:
-    - /bin/sh
-    - -c
-    image: ghcr.io/beezy-dev/kleidi-kms-init:hsm-latest
-    imagePullPolicy: Always
-    name: kleidi-kms-init
-    volumeMounts:
-    - mountPath: /var/lib/softhsm/tokens
-      name: softhsm-tokens
-    - mountPath: /opt/kleidi/config.json
-      name: kleidi-config
+    - name: kleidi-kms-init
+      image: ghcr.io/beezy-dev/kleidi-kms-init:hsm-latest
+      imagePullPolicy: Always
+      args:
+        - /opt/kleidi/config.json
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
+      volumeMounts:
+        - mountPath: /var/lib/softhsm/tokens
+          name: softhsm-tokens
+        - mountPath: /opt/kleidi/config.json
+          name: kleidi-config
+          readOnly: true
   containers:
     - name: kleidi-kms-plugin
       image: ghcr.io/beezy-dev/kleidi-kms-plugin:hsm-latest
       imagePullPolicy: Always
+      args:
+        - -provider=softhsm
+        - -configfile=/opt/kleidi/config.json
+        - -listen=unix:///tmp/kleidi/kleidi-kms-plugin.socket
+        - -socket-mode=0600
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
       resources:
         limits:
           cpu: 300m
@@ -58,6 +60,7 @@ spec:
           mountPath: /tmp/kleidi
         - name: kleidi-config
           mountPath: /opt/kleidi/config.json
+          readOnly: true
         - name: softhsm-tokens
           mountPath: /var/lib/softhsm/tokens
   volumes:
