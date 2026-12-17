@@ -21,12 +21,14 @@ CONTAINERS=(
   vault-k8s-qa
   kleidi-k8s-vault-qa
   kleidi-k8s-softhsm-qa
+  kleidi-pure-tpm2-qa
 )
 
 SWTPM_CTRLS=()
 HOST_PIDS=()
 
 TEMP_IMAGES=(
+  localhost/kleidi-kms-plugin:pure-qa
   localhost/kleidi-kms-plugin:vault-qa
   localhost/kleidi-kms-plugin:hsm-qa
   localhost/kleidi-kms-init:hsm-qa
@@ -126,49 +128,86 @@ KUBECTL_VER="$(kubectl version --client -o json 2>/dev/null | python3 -c 'import
 mkdir -p "$WORKDIR/bin"
 KMSCLIENT="$WORKDIR/bin/kmsclient"
 KLEIDI_BIN="$WORKDIR/bin/kleidi-kms-plugin"
+KLEIDI_PURE_BIN="$WORKDIR/bin/kleidi-kms-plugin-pure"
 CONTAINER_BIN="$WORKDIR/bin/kleidi-kms-plugin-container"
 
-echo "==> [Phase 1] Static checks, gosec, NOTICE check, race tests, builds & Grype scans"
+echo "==> [Phase 1] Static checks, gosec, NOTICE check, race tests, pure-Go/CGO builds & Grype scans"
 make vet
 GOSEC_OUT="$(make gosec 2>&1)"
 echo "$GOSEC_OUT"
 GOSEC_SUMMARY="$(echo "$GOSEC_OUT" | sed -r 's/\x1B\[[0-9;]*[[:alpha:]]//g' | awk '/Issues :/{print $0}' | tail -n 1 | xargs)"
 ./scripts/generate-notice.sh --check
+CGO_ENABLED=0 go test -count=1 ./...
 RACE_OUT="$(go test -count=1 -race -v -cover ./...)"
 echo "$RACE_OUT"
 
 RACE_SUMMARY="$(echo "$RACE_OUT" | grep -E '^ok|^github.com/.+0\.0%|\?\s+github.com/' | sed 's/^/  - /')"
 
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.kleidiVersion=${COMMIT_SHORT}-qa" -o "$KLEIDI_PURE_BIN" ./cmd/kleidi
 CGO_ENABLED=1 GO111MODULE=on go build -ldflags "-X main.kleidiVersion=${COMMIT_SHORT}-qa" -o "$KLEIDI_BIN" ./cmd/kleidi
 go build -o "$KMSCLIENT" ./scripts/qa/kmsclient
 
+podman build -f Containerfile-kleidi-kms-pure -t localhost/kleidi-kms-plugin:pure-qa --build-arg VERSION="${COMMIT_SHORT}-qa" .
 podman build -f Containerfile-kleidi-kms-vault -t localhost/kleidi-kms-plugin:vault-qa --build-arg VERSION="${COMMIT_SHORT}-qa" .
 podman build -f Containerfile-kleidi-kms-hsm -t localhost/kleidi-kms-plugin:hsm-qa --build-arg VERSION="${COMMIT_SHORT}-qa" .
-podman build -f configuration/kleidi-init/Containerfile -t localhost/kleidi-kms-init:hsm-qa --build-arg VERSION="${COMMIT_SHORT}-qa" .
+podman build -f configuration/kleidi-init/Containerfile -t localhost/kleidi-kms-init:hsm-qa .
+
+PURE_IMG_SIZE="$(podman inspect -f '{{.Size}}' localhost/kleidi-kms-plugin:pure-qa)"
+HSM_IMG_SIZE="$(podman inspect -f '{{.Size}}' localhost/kleidi-kms-plugin:hsm-qa)"
+INIT_IMG_SIZE="$(podman inspect -f '{{.Size}}' localhost/kleidi-kms-init:hsm-qa)"
+[[ "$PURE_IMG_SIZE" -lt 47185920 ]]
+for img in localhost/kleidi-kms-plugin:pure-qa localhost/kleidi-kms-plugin:vault-qa localhost/kleidi-kms-plugin:hsm-qa localhost/kleidi-kms-init:hsm-qa; do
+  IMG_USER="$(podman inspect -f '{{.Config.User}}' "$img")"
+  [[ "$IMG_USER" == "65532:65532" ]]
+done
 
 # Extract compiled binary from container for Grype file scan
-CID_EXTRACT="$(podman create localhost/kleidi-kms-plugin:vault-qa)"
+CID_EXTRACT="$(podman create localhost/kleidi-kms-plugin:pure-qa)"
 podman cp "$CID_EXTRACT:/kleidi-kms-plugin" "$CONTAINER_BIN"
 podman rm "$CID_EXTRACT" >/dev/null
 
 GRYPE_REPO="$(grype dir:. -q || true)"
 GRYPE_BIN="$(grype "file:${KLEIDI_BIN}" -q || true)"
+GRYPE_PURE_BIN="$(grype "file:${KLEIDI_PURE_BIN}" -q || true)"
 GRYPE_CTR="$(grype "file:${CONTAINER_BIN}" -q || true)"
 echo "$GRYPE_REPO"
 echo "$GRYPE_BIN"
+echo "$GRYPE_PURE_BIN"
 echo "$GRYPE_CTR"
 [[ "$GRYPE_REPO" == *"No vulnerabilities found"* ]]
 [[ "$GRYPE_BIN" == *"No vulnerabilities found"* ]]
+[[ "$GRYPE_PURE_BIN" == *"No vulnerabilities found"* ]]
 [[ "$GRYPE_CTR" == *"No vulnerabilities found"* ]]
+
+scan_image_archive() {
+  local img="$1"
+  local tar="$WORKDIR/$(echo "$img" | tr '/:' '__').tar"
+  podman save -o "$tar" "$img"
+  local out
+  out="$(grype "docker-archive:${tar}" --only-fixed --fail-on high -q || true)"
+  rm -f "$tar"
+  if [[ "$out" != *"No vulnerabilities found"* ]]; then
+    echo "Unexpected fixed vulnerabilities in $img: $out" >&2
+    return 1
+  fi
+  echo "$out"
+}
+
+GRYPE_IMG_PURE="$(scan_image_archive localhost/kleidi-kms-plugin:pure-qa)"
+GRYPE_IMG_VAULT="$(scan_image_archive localhost/kleidi-kms-plugin:vault-qa)"
+GRYPE_IMG_HSM="$(scan_image_archive localhost/kleidi-kms-plugin:hsm-qa)"
+GRYPE_IMG_INIT="$(scan_image_archive localhost/kleidi-kms-init:hsm-qa)"
 
 echo "==> [Phase 2] SoftHSM / PKCS#11 KMSv2 E2E, socket perms, /metrics & multi-key rotation"
 mkdir -p "$WORKDIR/hsm/tokens" "$WORKDIR/hsm/cfg" "$WORKDIR/hsm/sock"
 chmod 0777 "$WORKDIR/hsm/tokens" "$WORKDIR/hsm/sock"
 
 podman run --rm \
+  --userns=keep-id:uid=65532,gid=65532 \
+  --entrypoint /bin/sh \
   -v "$WORKDIR/hsm/tokens:/var/lib/softhsm/tokens:Z" \
   localhost/kleidi-kms-init:hsm-qa \
-  sh -c 'softhsm2-util --init-token --free --label "kleidi-kms-plugin" --so-pin 1234 --pin 1234 && pkcs11-tool --module /usr/lib64/softhsm/libsofthsm.so --token-label "kleidi-kms-plugin" --login --pin 1234 --keygen --key-type aes:32 --label "kleidi-kms-plugin" && pkcs11-tool --module /usr/lib64/softhsm/libsofthsm.so --token-label "kleidi-kms-plugin" --login --pin 1234 --keygen --key-type aes:32 --label "kleidi-v2"'
+  -c 'softhsm2-util --init-token --free --label "kleidi-kms-plugin" --so-pin 1234 --pin 1234 && pkcs11-tool --module /usr/lib64/softhsm/libsofthsm.so --token-label "kleidi-kms-plugin" --login --pin 1234 --keygen --key-type aes:32 --label "kleidi-kms-plugin" && pkcs11-tool --module /usr/lib64/softhsm/libsofthsm.so --token-label "kleidi-kms-plugin" --login --pin 1234 --keygen --key-type aes:32 --label "kleidi-v2"'
 
 cat > "$WORKDIR/hsm/cfg/config.json" <<'EOF'
 {
@@ -179,6 +218,7 @@ cat > "$WORKDIR/hsm/cfg/config.json" <<'EOF'
 EOF
 
 podman run -d --name kleidi-hsm-qa --network=host \
+  --userns=keep-id:uid=65532,gid=65532 \
   -v "$WORKDIR/hsm/tokens:/var/lib/softhsm/tokens:Z" \
   -v "$WORKDIR/hsm/cfg:/opt/kleidi:ro,Z" \
   -v "$WORKDIR/hsm/sock:/tmp/kleidi:Z" \
@@ -219,6 +259,7 @@ cat > "$WORKDIR/hsm/cfg/config-rot.json" <<'EOF'
 EOF
 
 podman run -d --name kleidi-hsm-rot-qa --network=host \
+  --userns=keep-id:uid=65532,gid=65532 \
   -v "$WORKDIR/hsm/tokens:/var/lib/softhsm/tokens:Z" \
   -v "$WORKDIR/hsm/cfg:/opt/kleidi:ro,Z" \
   -v "$WORKDIR/hsm/sock:/tmp/kleidi:Z" \
@@ -310,6 +351,7 @@ cat > "$WORKDIR/vault-cert/cfg/kleidi.json" <<'EOF'
 EOF
 
 podman run -d --name kleidi-vault-cert-qa --network=host \
+  --userns=keep-id:uid=65532,gid=65532 \
   -e VAULT_CACERT=/etc/kleidi/tls/ca.crt \
   -e VAULT_CLIENT_CERT=/etc/kleidi/tls/client.crt \
   -e VAULT_CLIENT_KEY=/etc/kleidi/tls/client.key \
@@ -501,6 +543,7 @@ cat > "$WORKDIR/k8s/vault-cfg/config.json" <<'EOF'
 EOF
 
 podman run -d --name kleidi-k8s-vault-qa --network=host \
+  --userns=keep-id:uid=65532,gid=65532 \
   -v "$WORKDIR/k8s/sa-token:/var/run/secrets/kubernetes.io/serviceaccount:ro,Z" \
   -v "$WORKDIR/k8s/vault-cfg:/opt/kleidi:ro,Z" \
   -v "$WORKDIR/k8s/sock:/tmp/kleidi:Z" \
@@ -613,6 +656,7 @@ HSM_PRE_PLAIN="$(podman exec etcd-qa etcdctl --endpoints=http://127.0.0.1:12379 
 echo "$HSM_PRE_PLAIN" | grep -q 'mydata'
 
 podman run -d --name kleidi-k8s-softhsm-qa --network=host \
+  --userns=keep-id:uid=65532,gid=65532 \
   -v "$WORKDIR/hsm/tokens:/var/lib/softhsm/tokens:Z" \
   -v "$WORKDIR/hsm/cfg:/opt/kleidi:ro,Z" \
   -v "$WORKDIR/k8s/sock:/tmp/kleidi:Z" \
@@ -815,6 +859,150 @@ CLI_BAD_MODE="$(run_cli_expect_fail -socket-mode=0777)"
 CLI_BAD_PROV="$(run_cli_expect_fail -provider=invalid)"
 CLI_TPM="$(run_cli_expect_fail -provider=tpm -configfile=/nonexistent/tpm.json)"
 
+echo "==> [Phase 7] Hardened Pure-Go Container (TPM 2.0), sd_notify, init-softhsm.sh & .deb/.rpm/.tar.gz Packaging"
+mkdir -p "$WORKDIR/phase7/tpm-keys" "$WORKDIR/phase7/tpm-sock" "$WORKDIR/phase7/swtpm" "$WORKDIR/phase7/swtpm-run" "$WORKDIR/phase7/hsm-tokens" "$WORKDIR/phase7/hsm-cfg"
+swtpm socket --tpm2 \
+  --tpmstate "dir=$WORKDIR/phase7/swtpm" \
+  --server "type=unixio,path=$WORKDIR/phase7/swtpm-run/swtpm.sock" \
+  --ctrl "type=unixio,path=$WORKDIR/phase7/swtpm-ctrl.sock" \
+  --flags not-need-init,startup-clear \
+  >"$WORKDIR/phase7/swtpm.log" 2>&1 &
+SWTPM_CTRLS+=("$WORKDIR/phase7/swtpm-ctrl.sock")
+wait_for_socket "$WORKDIR/phase7/swtpm-run/swtpm.sock"
+wait_for_socket "$WORKDIR/phase7/swtpm-ctrl.sock"
+
+cat > "$WORKDIR/phase7/tpm-config.json" <<'EOF'
+{
+  "device": "unix:///tpm/swtpm.sock",
+  "keyDir": "/var/lib/kleidi/tpm2/keys",
+  "srkHandle": "0x81000001",
+  "autoInit": true
+}
+EOF
+cat > "$WORKDIR/phase7/tpm-host.json" <<EOF
+{
+  "device": "unix://$WORKDIR/phase7/swtpm-run/swtpm.sock",
+  "keyDir": "$WORKDIR/phase7/tpm-keys",
+  "srkHandle": "0x81000001",
+  "autoInit": true
+}
+EOF
+
+podman run -d --name kleidi-pure-tpm2-qa --network=host \
+  --userns=keep-id:uid=65532,gid=65532 \
+  -v "$WORKDIR/phase7/swtpm-run:/tpm:Z" \
+  -v "$WORKDIR/phase7/tpm-keys:/var/lib/kleidi/tpm2/keys:Z" \
+  -v "$WORKDIR/phase7/tpm-config.json:/opt/kleidi/config.json:ro,Z" \
+  -v "$WORKDIR/phase7/tpm-sock:/tmp/kleidi:Z" \
+  localhost/kleidi-kms-plugin:pure-qa \
+  -provider=tpm2 -configfile=/opt/kleidi/config.json -listen=unix:///tmp/kleidi/kleidi-kms-plugin.socket -socket-mode=0600 -metrics-addr=127.0.0.1:19094 -debugmode
+
+PURE_TPM_SOCK="$WORKDIR/phase7/tpm-sock/kleidi-kms-plugin.socket"
+wait_for_socket "$PURE_TPM_SOCK"
+PURE_TPM_FULL="$("$KMSCLIENT" -socket="$PURE_TPM_SOCK" -mode=full)"
+echo "$PURE_TPM_FULL"
+PURE_TPM_HEALTHZ="$(curl -sf http://127.0.0.1:19094/healthz | tr -d '\n')"
+[[ "$PURE_TPM_HEALTHZ" == "ok" ]]
+curl -sf http://127.0.0.1:19094/metrics | grep -q 'kleidi_kms_provider_healthy{provider="tpm2"} 1'
+podman stop -t 5 kleidi-pure-tpm2-qa >/dev/null
+PURE_TPM_EXIT="$(podman inspect -f '{{.State.ExitCode}}' kleidi-pure-tpm2-qa)"
+podman rm kleidi-pure-tpm2-qa >/dev/null
+[[ "$PURE_TPM_EXIT" == "0" ]]
+
+# Pure-Go binary rejects softhsm cleanly without panic (run inside function so ERR trap does not trip)
+run_pure_nocgo_expect_fail() {
+  set +e
+  local out
+  out="$("$KLEIDI_PURE_BIN" "$@" 2>&1)"
+  local rc=$?
+  set -e
+  if [[ "$rc" -eq 0 ]]; then
+    echo "Expected pure-Go binary to reject softhsm, but exited 0" >&2
+    return 1
+  fi
+  echo "$out" | grep -q 'CGO-enabled' || {
+    echo "Expected CGO-enabled guidance in output, got: $out" >&2
+    return 1
+  }
+  echo "$out"
+}
+CLI_PURE_NOCGO="$(run_pure_nocgo_expect_fail -provider=softhsm -configfile="$WORKDIR/phase7/tpm-host.json")"
+
+# Verify sd_notify READY=1 and STOPPING=1 with a real AF_UNIX SOCK_DGRAM listener
+SD_SOCK="$WORKDIR/phase7/sd-notify.sock"
+python3 - "$SD_SOCK" "$KLEIDI_PURE_BIN" "$WORKDIR/phase7/tpm-host.json" "$WORKDIR/phase7/sd-kms.socket" "$WORKDIR/phase7/sd-out.txt" <<'PYEOF'
+import os, socket, subprocess, sys, time
+
+sd_sock, bin_path, cfg_path, kms_sock, out_path = sys.argv[1:6]
+srv = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+srv.bind(sd_sock)
+srv.settimeout(10.0)
+
+env = os.environ.copy()
+env["NOTIFY_SOCKET"] = sd_sock
+proc = subprocess.Popen([
+    bin_path,
+    "-provider=tpm2",
+    f"-configfile={cfg_path}",
+    f"-listen=unix://{kms_sock}",
+    "-socket-mode=0600",
+], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+events = []
+try:
+    events.append(srv.recv(256).decode())
+    assert events[0] == "READY=1", f"expected READY=1, got {events}"
+    proc.terminate()
+    events.append(srv.recv(256).decode())
+    assert events[1] == "STOPPING=1", f"expected STOPPING=1, got {events}"
+    rc = proc.wait(timeout=10)
+    assert rc == 0, f"expected clean exit 0, got {rc}"
+finally:
+    srv.close()
+    if proc.poll() is None:
+        proc.kill()
+
+with open(out_path, "w") as f:
+    f.write(" ".join(events) + "\n")
+PYEOF
+SD_NOTIFY_EVENTS="$(cat "$WORKDIR/phase7/sd-out.txt" | tr -d '\n')"
+echo "sd_notify events: $SD_NOTIFY_EVENTS"
+
+# Verify non-root init-softhsm.sh container initialization and idempotent skip
+cat > "$WORKDIR/phase7/hsm-cfg/config.json" <<'EOF'
+{
+  "tokenLabel": "kleidi-init-qa",
+  "pin": "5678",
+  "path": "/usr/lib64/softhsm/libsofthsm.so"
+}
+EOF
+INIT_FIRST_OUT="$(podman run --rm --userns=keep-id:uid=65532,gid=65532 \
+  -v "$WORKDIR/phase7/hsm-tokens:/var/lib/softhsm/tokens:Z" \
+  -v "$WORKDIR/phase7/hsm-cfg/config.json:/opt/kleidi/config.json:ro,Z" \
+  localhost/kleidi-kms-init:hsm-qa /opt/kleidi/config.json)"
+echo "$INIT_FIRST_OUT" | grep -q 'kleidi-kms-plugin'
+INIT_SECOND_OUT="$(podman run --rm --userns=keep-id:uid=65532,gid=65532 \
+  -v "$WORKDIR/phase7/hsm-tokens:/var/lib/softhsm/tokens:Z" \
+  -v "$WORKDIR/phase7/hsm-cfg/config.json:/opt/kleidi/config.json:ro,Z" \
+  localhost/kleidi-kms-init:hsm-qa /opt/kleidi/config.json)"
+echo "$INIT_SECOND_OUT" | grep -q 'skipping'
+
+# Verify .deb, .rpm, and immutable-OS .tar.gz packaging
+OUT_DIR="$WORKDIR/pkg-dist" VERSION="2.0.0-rc.${COMMIT_SHORT}" ARCHS="amd64 arm64" ./scripts/build-packages.sh
+(cd "$WORKDIR/pkg-dist" && sha256sum -c SHA256SUMS)
+DEB_PATH="$(ls "$WORKDIR/pkg-dist"/kleidi_*_linux_amd64.deb | head -n 1)"
+RPM_PATH="$(ls "$WORKDIR/pkg-dist"/kleidi_*_linux_amd64.rpm | head -n 1)"
+TGZ_PATH="$(ls "$WORKDIR/pkg-dist"/kleidi_*_linux_amd64.tar.gz | head -n 1)"
+[[ -s "$DEB_PATH" && -s "$RPM_PATH" && -s "$TGZ_PATH" ]]
+DEB_CONTENTS="$(dpkg-deb -c "$DEB_PATH")"
+echo "$DEB_CONTENTS" | grep -q './usr/bin/kleidi-kms-plugin'
+echo "$DEB_CONTENTS" | grep -q './usr/lib/systemd/system/kleidi.service'
+echo "$DEB_CONTENTS" | grep -q './usr/lib/sysusers.d/kleidi.conf'
+echo "$DEB_CONTENTS" | grep -q './usr/lib/tmpfiles.d/kleidi.conf'
+echo "$DEB_CONTENTS" | grep -q './usr/libexec/kleidi/init-softhsm.sh'
+PKG_LS_SUMMARY="$(ls -lh "$WORKDIR/pkg-dist" | grep 'kleidi_' | awk '{print $9 " (" $5 ")"}' | paste -sd ', ' -)"
+[[ ! -e "$ROOT_DIR/dist" ]]
+
 # Cleanup before final verification checks
 cleanup_containers
 for img in "${TEMP_IMAGES[@]}"; do
@@ -847,19 +1035,21 @@ cat > "$REPORT_FILE" <<EOF
 | etcd | \`registry.k8s.io/etcd:3.7.0-0\` |
 | kubectl | Client \`${KUBECTL_VER}\` |
 | HashiCorp Vault | \`docker.io/hashicorp/vault:latest\` (\`${VAULT_CERT_VER}\`) |
-| SoftHSM / Base OS | \`quay.io/centos/centos:stream9\` |
+| Pure-Go OCI Base | \`gcr.io/distroless/static-debian13:nonroot\` (\`65532:65532\`, \`${PURE_IMG_SIZE}\` bytes) |
+| SoftHSM OCI Base | \`docker.io/library/debian:bookworm-slim\` (\`65532:65532\`, hsm=\`${HSM_IMG_SIZE}\`B, init=\`${INIT_IMG_SIZE}\`B) |
 | swtpm | \`$(swtpm --version | head -n 1)\` |
 
 ## Executive QA Summary
 
 | Phase | Scope | Result | Key Evidence |
 | --- | --- | --- | --- |
-| Phase 1 | Static checks, \`gosec\`, \`NOTICE\` check, \`-race\` unit tests, builds & Grype scans | **PASS** | \`make vet\` & \`./scripts/generate-notice.sh --check\` exit 0; \`${GOSEC_SUMMARY}\`; all packages PASS under \`-race\`; Grype repo, binary & container binary report \`No vulnerabilities found\` |
+| Phase 1 | Static checks, \`gosec\`, \`NOTICE\` check, \`-race\` unit tests, pure-Go/CGO builds & Grype scans | **PASS** | \`make vet\` & \`./scripts/generate-notice.sh --check\` exit 0; \`${GOSEC_SUMMARY}\`; \`CGO_ENABLED=0\` & \`-race\` PASS; Grype repo, binaries & all 4 OCI archives (\`--only-fixed --fail-on high\`) report \`No vulnerabilities found\` |
 | Phase 2 | SoftHSM / PKCS#11 KMSv2 gRPC E2E, socket perms, \`/metrics\` & multi-key rotation | **PASS** | Socket mode \`${HSM_SOCK_MODE}\`, 3 round-trips (up to 65,534B), 4 negative tests, 16-worker concurrency, Prometheus \`/metrics\` & \`/healthz=ok\`, rotated \`kleidi-v2\` + historical \`kleidi-kms-plugin\` decrypt, clean shutdown \`ExitCode=${HSM_EXIT}/${HSM_ROT_EXIT}\` |
 | Phase 3 | Vault mTLS \`cert\` auth, rotation sync, bg \`LifetimeWatcher\` renewal & degraded \`Status()\` | **PASS** | Socket mode \`${VAULT_SOCK_MODE}\`, immediate \`v1\`->\`v2\` \`Encrypt\` sync, background \`Token renew successful.\`, paused Vault triggered non-fatal degraded \`Status()\` (\`Running=${VAULT_PLUGIN_ALIVE}\`) & recovered to \`ok\`, clean shutdown \`ExitCode=${VAULT_EXIT}\` |
 | Phase 4 | Kubernetes \`v1.37.0\` + \`etcd\` \`3.7.0-0\` + Vault K8s auth (\`TokenReview\`) & rotation | **PASS** | API server \`/readyz=${K8S_READYZ}\`; \`etcd\` encrypted \`k8s:enc:kms:v2:kleidi-kms-plugin:\` (\`vault:v1:\` & \`vault:v2:\`) with zero plaintext; \`kubectl\` decrypted both Secrets; clean shutdown \`ExitCode=${K8S_VAULT_EXIT}\` |
 | Phase 5 | Kubernetes \`v1.37.0\` + \`etcd\` \`3.7.0-0\` + SoftHSM & CLI flag validation | **PASS** | \`etcd\` encrypted with zero plaintext; \`kubectl\` decrypted both Secrets; malformed CLI flags/modes rejected cleanly without panic; clean shutdown \`ExitCode=${K8S_HSM_EXIT}\` |
 | Phase 6 | TPM 2.0 (\`swtpm\`) KMSv2 E2E, HA \`Duplicate\`/\`Import\`, DR escrow & Kubernetes encryption | **PASS** | Socket mode \`${TPM2_SOCK_MODE}\`, \`/metrics\` & \`/healthz=${TPM2_HEALTHZ_OUT}\`, HA \`node1\`->\`node2\` duplicate+import, DR escrow recover, rotated key \`${TPM2_KEY_V2}\` verified in \`etcd\` & \`kubectl\`, clean shutdown \`ExitCode=${K8S_TPM2_EXIT}\` |
+| Phase 7 | Hardened distroless TPM2 container, \`sd_notify\`, \`init-softhsm.sh\` & \`.deb\`/\`.rpm\`/\`.tar.gz\` packages | **PASS** | Non-root distroless (\`${PURE_IMG_SIZE}\`B) + \`swtpm\` KMSv2 PASS (\`ExitCode=${PURE_TPM_EXIT}\`); \`sd_notify\` \`${SD_NOTIFY_EVENTS}\`; idempotent \`init-softhsm.sh\`; \`SHA256SUMS\` + \`dpkg-deb\` verified (\`amd64\`/\`arm64\`) |
 
 ---
 
@@ -872,11 +1062,13 @@ cat > "$REPORT_FILE" <<EOF
 - **\`./scripts/generate-notice.sh --check\`**: exited \`0\` ([NOTICE](../../NOTICE))
 - **\`go test -count=1 -race -v -cover ./...\`**:
 ${RACE_SUMMARY}
-- **Container & Binary Builds:** \`CGO_ENABLED=1\` binary + \`localhost/kleidi-kms-plugin:vault-qa\`, \`localhost/kleidi-kms-plugin:hsm-qa\`, \`localhost/kleidi-kms-init:hsm-qa\` exited \`0\` (including \`go test -v ./...\` inside image builds).
+- **Container & Binary Builds:** \`CGO_ENABLED=0\` pure-Go + \`CGO_ENABLED=1\` binaries + \`localhost/kleidi-kms-plugin:pure-qa\` (\`${PURE_IMG_SIZE}\`B, \`65532:65532\`), \`vault-qa\`, \`hsm-qa\` (\`${HSM_IMG_SIZE}\`B, \`65532:65532\`), and \`localhost/kleidi-kms-init:hsm-qa\` (\`${INIT_IMG_SIZE}\`B, \`65532:65532\`).
 - **Grype Scans:**
   - Repository (\`grype dir:.\`): \`${GRYPE_REPO}\`
-  - Compiled binary (\`grype file:...\`): \`${GRYPE_BIN}\`
+  - CGO binary (\`grype file:...\`): \`${GRYPE_BIN}\`
+  - Pure-Go binary (\`grype file:...\`): \`${GRYPE_PURE_BIN}\`
   - Extracted container binary: \`${GRYPE_CTR}\`
+  - OCI images (\`grype docker-archive: --only-fixed --fail-on high\`): pure=\`${GRYPE_IMG_PURE}\`, vault=\`${GRYPE_IMG_VAULT}\`, hsm=\`${GRYPE_IMG_HSM}\`, init=\`${GRYPE_IMG_INIT}\`
 
 ### Phase 2 — SoftHSM / PKCS#11 E2E, \`/metrics\`, Socket Mode & Multi-Key Rotation
 
@@ -942,6 +1134,18 @@ exit_code=${K8S_TPM2_EXIT}
 
 - Post-encryption \`etcd\` confirmed \`k8s:enc:kms:v2:kleidi-kms-plugin:\` and active rotated key \`${TPM2_KEY_V2}\` for \`post-tpm2\` with zero plaintext \`mydata\`.
 - \`kubectl\` decrypted value: \`post-tpm2=${K8S_TPM2_POST_DEC}\`
+
+### Phase 7 — Hardened Pure-Go Container, \`sd_notify\`, \`init-softhsm.sh\` & Packaging
+
+\`\`\`text
+pure_tpm2_container=${PURE_TPM_FULL}
+pure_tpm2_healthz=${PURE_TPM_HEALTHZ}
+pure_tpm2_exit=${PURE_TPM_EXIT}
+pure_nocgo_softhsm_guard=$(echo "$CLI_PURE_NOCGO" | tail -n 1)
+sd_notify_events=${SD_NOTIFY_EVENTS}
+init_softhsm_idempotent=${INIT_SECOND_OUT}
+packages=${PKG_LS_SUMMARY}
+\`\`\`
 
 ### CLI Negative Checks (no panics)
 - CLI negative checks (no panics):

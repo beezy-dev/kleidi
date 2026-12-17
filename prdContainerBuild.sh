@@ -37,19 +37,24 @@ STR="'$*'"
 # echo -e "${NC}Git push to ${BLUE}$GITREPO${NC}." 
 # git push
 
-echo -e "${NC}Building kleidi vault container image ${BLUE}$CONTREG:$VERSION${NC} on ${BLUE}$BUILDDT${NC}."  
-podman build -f Containerfile-kleidi-kms-vault -t "$CONTREG:vault-$VERSION" -t "$CONTREG:vault-latest" --build-arg VERSION="$VERSION"
+echo -e "${NC}Building kleidi pure-Go (TPM 2.0 + Vault) container image ${BLUE}$CONTREG:pure-$VERSION${NC} on ${BLUE}$BUILDDT${NC}."
+podman build -f Containerfile-kleidi-kms-pure -t "$CONTREG:pure-$VERSION" -t "$CONTREG:pure-latest" --build-arg VERSION="$VERSION" .
 
-echo -e "${NC}Building kleidi hsm container image ${BLUE}$CONTREG:$VERSION${NC} on ${BLUE}$BUILDDT${NC}."  
-podman build -f Containerfile-kleidi-kms-hsm -t "$CONTREG:hsm-$VERSION" -t "$CONTREG:hsm-latest" --build-arg VERSION="$VERSION"
+echo -e "${NC}Building kleidi vault container image ${BLUE}$CONTREG:vault-$VERSION${NC} on ${BLUE}$BUILDDT${NC}."
+podman build -f Containerfile-kleidi-kms-vault -t "$CONTREG:vault-$VERSION" -t "$CONTREG:vault-latest" --build-arg VERSION="$VERSION" .
 
-echo -e "${NC}Container pushed to push to ${BLUE}$CONTREG${NC} with tags ${BLUE}$VERSION${NC} and ${BLUE}dev${NC}." 
-podman push $CONTREG:vault-$VERSION
-podman push $CONTREG:hsm-$VERSION
-podman push $CONTREG:vault-latest
-podman push $CONTREG:hsm-latest
+echo -e "${NC}Building kleidi hsm container image ${BLUE}$CONTREG:hsm-$VERSION${NC} on ${BLUE}$BUILDDT${NC}."
+podman build -f Containerfile-kleidi-kms-hsm -t "$CONTREG:hsm-$VERSION" -t "$CONTREG:hsm-latest" --build-arg VERSION="$VERSION" .
 
-echo -e "${NC}Building kleidi hsm init container image ${BLUE}$INITREG:$VERSION${NC} on ${BLUE}$BUILDDT${NC}."  
-podman build -f configuration/kleidi-init/Containerfile -t "$INITREG:hsm-$VERSION" -t "$INITREG:hsm-latest" --build-arg VERSION="$VERSION"
-podman push $INITREG:hsm-$VERSION
-podman push $INITREG:hsm-latest
+echo -e "${NC}Pushing containers to ${BLUE}$CONTREG${NC} with tags ${BLUE}$VERSION${NC} and ${BLUE}latest${NC}."
+podman push "$CONTREG:pure-$VERSION"
+podman push "$CONTREG:pure-latest"
+podman push "$CONTREG:vault-$VERSION"
+podman push "$CONTREG:vault-latest"
+podman push "$CONTREG:hsm-$VERSION"
+podman push "$CONTREG:hsm-latest"
+
+echo -e "${NC}Building kleidi hsm init container image ${BLUE}$INITREG:hsm-$VERSION${NC} on ${BLUE}$BUILDDT${NC}."
+podman build -f configuration/kleidi-init/Containerfile -t "$INITREG:hsm-$VERSION" -t "$INITREG:hsm-latest" --build-arg VERSION="$VERSION" .
+podman push "$INITREG:hsm-$VERSION"
+podman push "$INITREG:hsm-latest"

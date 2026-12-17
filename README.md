@@ -23,15 +23,20 @@ More here: [Implementation](docs/architecture.md)
 * Static checks: `make vet` (`go vet ./...`)
 * Static security scan: `make gosec` (`go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 ./...`)
 * Unit tests: `make test` (`go test -race -v ./...`)
-* Binary build (CGO enabled): `CGO_ENABLED=1 GO111MODULE=on go build -o kleidi-kms-plugin ./cmd/kleidi`
+* Binary build (pure-Go TPM 2.0 + Vault): `CGO_ENABLED=0 go build -trimpath -o kleidi-kms-plugin ./cmd/kleidi`
+* Binary build (full CGO, adds SoftHSM / PKCS#11): `CGO_ENABLED=1 GO111MODULE=on go build -trimpath -o kleidi-kms-plugin ./cmd/kleidi`
+* Linux `.deb` / `.rpm` / `.tar.gz` packages: `make pkg` (`./scripts/build-packages.sh`)
 * Container images: `make build` (`./prdContainerBuild.sh`)
 * Vulnerability scan: `make scan` (`grype dir:.`)
 * Full E2E QA suite: `make qa` (`./scripts/qa/run-e2e-qa.sh`; needs `podman`, `kubectl`, `grype`, `swtpm`, network; writes `docs/qa/qa-<commit>.md`)
 * TPM 2.0 only E2E QA: `make qa-tpm2` (`./scripts/qa/run-tpm2-qa.sh`; needs only `go`, `swtpm`, `curl`)
-* Automated CI: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (`go vet`, `gosec`, `go test -race`, CGO build, and Grype scans)
+* Automated CI: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (`go vet`, `gosec`, `NOTICE` check, pure-Go & CGO tests/builds, `systemd` + `swtpm` package verification, hardened container builds & Grype scans)
 
 # Deployments
 
+* [`systemd` & Linux Packaging (`.deb` / `.rpm` / Immutable OS)](docs/systemd.md) & [deploy/systemd/](deploy/systemd/)
+* [TPM 2.0 Primary Provider](docs/tpm2.md) & [Vault/HSM Replacement Evaluation](docs/tpm2-evaluation.md)
+* [Hardened Non-Root Static Pod Manifests](deploy/k8s/)
 * [HashiCorp Vault Implementation](docs/vault.md)
 * [Vault mTLS Static Pod Manifest](configuration/k8s/deploy/vault-static-pod-kleidi-kms.yaml) (for control-plane cold-boot deployments)
 * [SoftHSM Implementation](docs/softhsm.md)

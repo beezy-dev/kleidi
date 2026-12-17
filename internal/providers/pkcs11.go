@@ -1,3 +1,5 @@
+//go:build cgo
+
 /*
 Forked from the KMSv2 mockup example
 Source: https://github.com/kubernetes/kms.git

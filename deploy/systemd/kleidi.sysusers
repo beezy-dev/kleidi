@@ -1,0 +1,3 @@
+g tss -
+u kleidi - "Kleidi KMSv2 Daemon" /var/lib/kleidi /usr/sbin/nologin
+m kleidi tss

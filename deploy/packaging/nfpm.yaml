@@ -1,0 +1,68 @@
+name: "kleidi"
+arch: "${ARCH}"
+platform: "linux"
+version: "${VERSION}"
+section: "admin"
+priority: "optional"
+maintainer: "beezy.dev <kleidi@beezy.dev>"
+description: "Kleidi KMSv2 Provider Plugin for Kubernetes and Linux (pure-Go TPM 2.0 & HashiCorp Vault)"
+homepage: "https://github.com/beezy-dev/kleidi"
+license: "Apache-2.0"
+
+contents:
+  - src: "${BINARY_PATH}"
+    dst: /usr/bin/kleidi-kms-plugin
+    file_info:
+      mode: 0755
+
+  - src: deploy/systemd/kleidi.service
+    dst: /usr/lib/systemd/system/kleidi.service
+    file_info:
+      mode: 0644
+
+  - src: deploy/systemd/kleidi-softhsm.conf
+    dst: /usr/share/doc/kleidi/examples/kleidi-softhsm.conf
+    file_info:
+      mode: 0644
+
+  - src: deploy/systemd/kleidi.sysusers
+    dst: /usr/lib/sysusers.d/kleidi.conf
+    file_info:
+      mode: 0644
+
+  - src: deploy/systemd/kleidi.tmpfiles
+    dst: /usr/lib/tmpfiles.d/kleidi.conf
+    file_info:
+      mode: 0644
+
+  - src: deploy/systemd/init-softhsm.sh
+    dst: /usr/libexec/kleidi/init-softhsm.sh
+    file_info:
+      mode: 0755
+
+  - src: deploy/systemd/kleidi.env.example
+    dst: /etc/kleidi/kleidi.env
+    type: config|noreplace
+    file_info:
+      mode: 0640
+
+  - src: configuration/kleidi/tpm2-config.json
+    dst: /etc/kleidi/config.json
+    type: config|noreplace
+    file_info:
+      mode: 0640
+
+  - src: LICENSE
+    dst: /usr/share/doc/kleidi/LICENSE
+    file_info:
+      mode: 0644
+
+  - src: NOTICE
+    dst: /usr/share/doc/kleidi/NOTICE
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: deploy/packaging/scripts/postinstall.sh
+  preremove: deploy/packaging/scripts/preremove.sh
+  postremove: deploy/packaging/scripts/postremove.sh

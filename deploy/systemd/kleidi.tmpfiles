@@ -1,0 +1,3 @@
+d /run/kleidi 0750 kleidi kleidi -
+d /var/lib/kleidi 0700 kleidi kleidi -
+d /etc/kleidi 0750 root kleidi -

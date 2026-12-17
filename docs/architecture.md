@@ -4,13 +4,13 @@
 kleidi has bootstrapped a code base from the [Kubernetes mock KMS plugin](https://github.com/kubernetes/kms/tree/master/internal/plugins/_mock). This provides a PKCS#11 interface for a local software HSM like [SoftHSM](https://www.opendnssec.org/softhsm/) as well as a HashiCorp Vault Transit provider.
 
 The code provides the following:   
-* KMSv2 support tested with Kubernetes 1.29 and onwards (up to `v1.37.0`). 
-* PKCS#11 interface to SoftHSM via `github.com/eclipse-keypont/crypto11`.
-* HashiCorp Vault provider supporting Kubernetes auth (`k8s`), mTLS Certificate auth (`cert`), automatic token renewal, retry handling, and transit key rotation.
-* DaemonSet and static Pod deployment manifests.
-* Structured logging subsystem via `go.uber.org/zap`. 
-* Plugin configuration validation.
-* TPM provider package placeholder (`internal/providers/tpm2.go`).
+* KMSv2 support tested with Kubernetes 1.29 and onwards (up to `v1.37.0`).
+* Unified `core.Provider` runtime with Prometheus `/metrics` & `/healthz`, OpenTelemetry trace propagation, explicit socket permissions (`0600`/`0660`), and native `systemd` `sd_notify` lifecycle (`READY=1`/`STOPPING=1`).
+* **TPM 2.0 first-class provider** (`github.com/google/go-tpm`, pure Go `CGO_ENABLED=0`) supporting `/dev/tpmrm0` and `swtpm`, SRK + sealed versioned KEKs, `TPM2_Duplicate`/`TPM2_Import` cluster HA distribution, and offline DR escrow.
+* HashiCorp Vault provider supporting Kubernetes auth (`k8s`), mTLS Certificate auth (`cert`), background `LifetimeWatcher` token renewal, retry handling, and transit key rotation.
+* PKCS#11 interface to SoftHSM via `github.com/eclipse-keypont/crypto11` (CGO-enabled builds) with multi-key label rotation and AEAD round-trip health checks.
+* Split non-root OCI images (`gcr.io/distroless/static-debian13:nonroot` for pure-Go `TPM 2.0` + `Vault`; hardened `debian:bookworm-slim` non-root `65532:65532` for SoftHSM), hardened Static Pod manifests (`deploy/k8s/`), and native `systemd` `.deb`/`.rpm`/`.tar.gz` packaging (`deploy/systemd/`).
+* Structured logging subsystem via `go.uber.org/zap`.
 
 ### Runtime & Key Dependencies
 

@@ -223,3 +223,75 @@ func TestServerStatusReportsUnhealthyWithoutRPCError(t *testing.T) {
 		t.Fatalf("expected Healthz nok, got %q", resp.GetHealthz())
 	}
 }
+
+func TestServerSystemdNotifyLifecycle(t *testing.T) {
+	sockPath := filepath.Join(t.TempDir(), "notify-lifecycle.socket")
+	prov := &mockProvider{name: "mock", keyID: "key-n"}
+
+	var mu sync.Mutex
+	var states []string
+	readyCh := make(chan struct{}, 1)
+	stoppingCh := make(chan struct{}, 1)
+
+	srv, err := NewServer(prov, Config{
+		Address:             sockPath,
+		SocketCheckInterval: -1,
+		NotifyFunc: func(state string) (bool, error) {
+			mu.Lock()
+			states = append(states, state)
+			mu.Unlock()
+			switch state {
+			case "READY=1":
+				select {
+				case readyCh <- struct{}{}:
+				default:
+				}
+			case "STOPPING=1":
+				select {
+				case stoppingCh <- struct{}{}:
+				default:
+				}
+			}
+			return true, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewServer failed: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- srv.Run(ctx)
+	}()
+
+	select {
+	case <-readyCh:
+	case <-time.After(3 * time.Second):
+		cancel()
+		t.Fatal("timed out waiting for READY=1 notification")
+	}
+
+	client := dialUnixKMS(t, sockPath)
+	resp, err := client.Status(context.Background(), &kmsapi.StatusRequest{})
+	if err != nil || resp.GetHealthz() != "ok" {
+		cancel()
+		t.Fatalf("expected healthy Status after READY=1, got resp=%+v err=%v", resp, err)
+	}
+
+	cancel()
+	select {
+	case <-stoppingCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for STOPPING=1 notification")
+	}
+	if runErr := <-errCh; runErr != nil {
+		t.Fatalf("Server.Run returned unexpected error: %v", runErr)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(states) != 2 || states[0] != "READY=1" || states[1] != "STOPPING=1" {
+		t.Fatalf("expected [READY=1 STOPPING=1], got %v", states)
+	}
+}
