@@ -43,6 +43,18 @@ cleanup() {
   done
   rm -rf "$WORKDIR"
 }
+on_err() {
+  local rc=$?
+  echo "QA FAILED at line $1 (exit $rc)" >&2
+  for c in "${CONTAINERS[@]}"; do
+    if podman container exists "$c" >/dev/null 2>&1; then
+      echo "--- Logs for $c ---" >&2
+      podman logs --tail 30 "$c" >&2 || true
+    fi
+  done
+  exit "$rc"
+}
+trap 'on_err $LINENO' ERR
 trap cleanup EXIT
 
 cleanup_containers
@@ -413,9 +425,11 @@ podman run -d --name kube-apiserver-qa --network=host \
 
 wait_for_url https://127.0.0.1:16443/readyz --cacert "$WORKDIR/k8s/pki/ca.crt" --cert "$WORKDIR/k8s/pki/admin.crt" --key "$WORKDIR/k8s/pki/admin.key"
 K8S_READYZ="$(kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" get --raw /readyz)"
+echo "K8s apiserver /readyz=$K8S_READYZ"
 
 kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" create secret generic prekleidi -n default --from-literal=mykey=mydata >/dev/null
-podman exec etcd-qa etcdctl --endpoints=http://127.0.0.1:12379 get /registry/secrets/default/prekleidi | grep -q 'mydata'
+ETCD_PRE_PLAIN="$(podman exec etcd-qa etcdctl --endpoints=http://127.0.0.1:12379 get /registry/secrets/default/prekleidi | tr -dc '[:print:]')"
+echo "$ETCD_PRE_PLAIN" | grep -q 'mydata'
 
 kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" apply -f configuration/k8s/deploy/vault-sa.yaml >/dev/null
 REVIEWER_JWT="$(kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" -n kube-system create token kleidi-vault-auth --duration=2h)"
@@ -482,16 +496,21 @@ resources:
       - identity: {}
 EOF
 
-# Wait for automatic reload to encrypt new secrets with KMSv2
-for i in $(seq 1 30); do
+# Wait for automatic reload to encrypt new secrets with KMSv2 (K8s reload poll can take up to 60s)
+RELOADED_VAULT=0
+for i in $(seq 1 75); do
   kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" delete secret "probe-reload-$((i-1))" -n default >/dev/null 2>&1 || true
   kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" create secret generic "probe-reload-$i" -n default --from-literal=p=ok >/dev/null
-  if podman exec etcd-qa etcdctl --endpoints=http://127.0.0.1:12379 get "/registry/secrets/default/probe-reload-$i" | grep -q 'k8s:enc:kms:v2:kleidi-kms-plugin:'; then
+  PROBE_VAL="$(podman exec etcd-qa etcdctl --endpoints=http://127.0.0.1:12379 get "/registry/secrets/default/probe-reload-$i" | tr -dc '[:print:]')"
+  if echo "$PROBE_VAL" | grep -q 'k8s:enc:kms:v2:kleidi-kms-plugin:'; then
     kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" delete secret "probe-reload-$i" -n default >/dev/null
+    RELOADED_VAULT=1
+    echo "Vault KMSv2 reload active after ${i}s"
     break
   fi
   sleep 1
 done
+[[ "$RELOADED_VAULT" -eq 1 ]]
 
 kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" create secret generic postkleidi -n default --from-literal=mykey=mydata >/dev/null
 kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" get secret prekleidi -n default -o json | kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" replace -f - >/dev/null
@@ -507,13 +526,18 @@ echo "$ETCD_PRE_V1" | grep -q 'vault:v1:'
 
 # Rotate Vault Transit key and wait for kube-apiserver Status poll (~60s max)
 podman exec -e VAULT_ADDR=http://127.0.0.1:18201 -e VAULT_TOKEN=root vault-k8s-qa vault write -f transit/keys/kleidi/rotate >/dev/null
-for i in $(seq 1 40); do
+ROTATED_VAULT=0
+for i in $(seq 1 45); do
   kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" get secret prekleidi -n default -o json | kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" replace -f - >/dev/null
-  if podman exec etcd-qa etcdctl --endpoints=http://127.0.0.1:12379 get /registry/secrets/default/prekleidi | grep -q 'vault:v2:'; then
+  ROT_VAL="$(podman exec etcd-qa etcdctl --endpoints=http://127.0.0.1:12379 get /registry/secrets/default/prekleidi | tr -dc '[:print:]')"
+  if echo "$ROT_VAL" | grep -q 'vault:v2:'; then
+    ROTATED_VAULT=1
+    echo "Vault KMSv2 rotation active after $((i*2))s"
     break
   fi
   sleep 2
 done
+[[ "$ROTATED_VAULT" -eq 1 ]]
 ETCD_PRE_V2="$(podman exec etcd-qa etcdctl --endpoints=http://127.0.0.1:12379 get /registry/secrets/default/prekleidi | tr -dc '[:print:]')"
 echo "$ETCD_PRE_V2" | grep -q 'vault:v2:'
 
@@ -539,18 +563,24 @@ resources:
       - identity: {}
 EOF
 
-for i in $(seq 1 30); do
+RELOADED_ID=0
+for i in $(seq 1 75); do
   kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" delete secret "probe-id-$((i-1))" -n default >/dev/null 2>&1 || true
   kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" create secret generic "probe-id-$i" -n default --from-literal=p=mydata-probe >/dev/null
-  if podman exec etcd-qa etcdctl --endpoints=http://127.0.0.1:12379 get "/registry/secrets/default/probe-id-$i" | grep -q 'mydata-probe'; then
+  ID_VAL="$(podman exec etcd-qa etcdctl --endpoints=http://127.0.0.1:12379 get "/registry/secrets/default/probe-id-$i" | tr -dc '[:print:]')"
+  if echo "$ID_VAL" | grep -q 'mydata-probe'; then
     kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" delete secret "probe-id-$i" -n default >/dev/null
+    RELOADED_ID=1
+    echo "Identity reload active after ${i}s"
     break
   fi
   sleep 1
 done
+[[ "$RELOADED_ID" -eq 1 ]]
 
 kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" create secret generic pre-softhsm -n default --from-literal=mykey=mydata >/dev/null
-podman exec etcd-qa etcdctl --endpoints=http://127.0.0.1:12379 get /registry/secrets/default/pre-softhsm | grep -q 'mydata'
+HSM_PRE_PLAIN="$(podman exec etcd-qa etcdctl --endpoints=http://127.0.0.1:12379 get /registry/secrets/default/pre-softhsm | tr -dc '[:print:]')"
+echo "$HSM_PRE_PLAIN" | grep -q 'mydata'
 
 podman run -d --name kleidi-k8s-softhsm-qa --network=host \
   -v "$WORKDIR/hsm/tokens:/var/lib/softhsm/tokens:Z" \
@@ -576,15 +606,20 @@ resources:
       - identity: {}
 EOF
 
-for i in $(seq 1 30); do
+RELOADED_HSM=0
+for i in $(seq 1 75); do
   kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" delete secret "probe-hsm-$((i-1))" -n default >/dev/null 2>&1 || true
   kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" create secret generic "probe-hsm-$i" -n default --from-literal=p=ok >/dev/null
-  if podman exec etcd-qa etcdctl --endpoints=http://127.0.0.1:12379 get "/registry/secrets/default/probe-hsm-$i" | grep -q 'k8s:enc:kms:v2:kleidi-kms-plugin:'; then
+  HSM_PROBE="$(podman exec etcd-qa etcdctl --endpoints=http://127.0.0.1:12379 get "/registry/secrets/default/probe-hsm-$i" | tr -dc '[:print:]')"
+  if echo "$HSM_PROBE" | grep -q 'k8s:enc:kms:v2:kleidi-kms-plugin:'; then
     kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" delete secret "probe-hsm-$i" -n default >/dev/null
+    RELOADED_HSM=1
+    echo "SoftHSM KMSv2 reload active after ${i}s"
     break
   fi
   sleep 1
 done
+[[ "$RELOADED_HSM" -eq 1 ]]
 
 kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" create secret generic post-softhsm -n default --from-literal=mykey=mydata >/dev/null
 kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" get secret pre-softhsm -n default -o json | kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" replace -f - >/dev/null
