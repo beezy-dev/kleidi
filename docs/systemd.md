@@ -134,3 +134,5 @@ journalctl -u kleidi.service -f
 curl -sf http://127.0.0.1:9090/healthz
 curl -sf http://127.0.0.1:9090/metrics | grep kleidi_kms_
 ```
+
+For repeatable single-VM resilience, backup/restore, socket watchdog, crash recovery, and package upgrade verification against `.deb` and `.rpm` hosts, see [docs/resilience-dr-test-matrix.md](resilience-dr-test-matrix.md).

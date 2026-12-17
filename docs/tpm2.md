@@ -128,3 +128,5 @@ kleidi-kms-plugin tpm escrow-recover \
   -configfile=/etc/kleidi/tpm2-config.json \
   -in=kleidi-kek-v1.escrow.json
 ```
+
+See also [docs/resilience-dr-test-matrix.md](resilience-dr-test-matrix.md) for the single-VM, multi-VM HA, backup/restore, and hardware TPM validation matrix.
