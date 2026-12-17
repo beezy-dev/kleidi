@@ -8,6 +8,7 @@ package main
 
 import (
 	"flag"
+	"os"
 
 	"github.com/beezy-dev/kleidi/internal/logger"
 	"github.com/beezy-dev/kleidi/internal/utils"
@@ -20,10 +21,20 @@ var (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "tpm" {
+		zapLog = logger.CreateLogger(false)
+		defer func() { _ = zapLog.Sync() }()
+		zap.ReplaceGlobals(zapLog)
+		if err := utils.RunTPMSubcommand(os.Args[2:]); err != nil {
+			zap.L().Fatal("EXIT: tpm command failed: " + err.Error())
+		}
+		return
+	}
+
 	var (
 		listenAddr         = flag.String("listen", "unix:///tmp/kleidi/kleidi-kms-plugin.socket", "gRPC listen address")
 		socketModeFlag     = flag.String("socket-mode", "0600", "Unix socket file permissions (0600 or 0660)")
-		providerService    = flag.String("provider", "softhsm", "KMS provider to connect to (hvault, softhsm, tpm)")
+		providerService    = flag.String("provider", "softhsm", "KMS provider to connect to (hvault, softhsm, tpm, tpm2)")
 		providerConfigFile = flag.String("configfile", "/opt/kleidi/config.json", "Provider config file path")
 		metricsAddr        = flag.String("metrics-addr", "", "Optional HTTP listen address for Prometheus /metrics and /healthz (e.g. 127.0.0.1:9090)")
 		debugMode          = flag.Bool("debugmode", false, "Enable debug mode")

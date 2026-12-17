@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	github.com/eclipse-keypont/crypto11 v1.6.8
+	github.com/google/go-tpm v0.9.8
 	github.com/hashicorp/vault/api v1.23.0
 	github.com/hashicorp/vault/api/auth/cert v0.0.0-20261204230153-1dbd3f21bcec
 	github.com/hashicorp/vault/api/auth/kubernetes v0.12.0

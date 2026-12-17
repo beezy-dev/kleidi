@@ -27,8 +27,14 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Install swtpm for TPM 2.0 tests
+        run: sudo apt-get update && sudo apt-get install -y swtpm swtpm-tools
+
       - name: Download Go modules and verify NOTICE
         run: go mod download && ./scripts/generate-notice.sh --check
+
+      - name: Verify pure-Go TPM2 package build (CGO_ENABLED=0)
+        run: CGO_ENABLED=0 go build ./internal/providers/tpm2/...
 
       - name: Run go vet
         run: go vet ./...

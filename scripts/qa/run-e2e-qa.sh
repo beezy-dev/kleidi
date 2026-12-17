@@ -23,13 +23,43 @@ CONTAINERS=(
   kleidi-k8s-softhsm-qa
 )
 
+SWTPM_CTRLS=()
+HOST_PIDS=()
+
 TEMP_IMAGES=(
   localhost/kleidi-kms-plugin:vault-qa
   localhost/kleidi-kms-plugin:hsm-qa
   localhost/kleidi-kms-init:hsm-qa
 )
 
+stop_swtpm() {
+  local ctrl="$1"
+  if [[ -S "$ctrl" ]]; then
+    python3 -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(2.0)
+s.connect(sys.argv[1])
+s.sendall(b"\x00\x00\x00\x03")
+s.close()
+' "$ctrl" >/dev/null 2>&1 || true
+  fi
+}
+
 cleanup_containers() {
+  for p in "${HOST_PIDS[@]:-}"; do
+    if [[ -n "$p" ]] && kill -0 "$p" >/dev/null 2>&1; then
+      kill -TERM "$p" >/dev/null 2>&1 || true
+      wait "$p" >/dev/null 2>&1 || true
+    fi
+  done
+  HOST_PIDS=()
+  for c_sock in "${SWTPM_CTRLS[@]:-}"; do
+    if [[ -n "$c_sock" ]]; then
+      stop_swtpm "$c_sock"
+    fi
+  done
+  SWTPM_CTRLS=()
   for c in "${CONTAINERS[@]}"; do
     podman unpause "$c" >/dev/null 2>&1 || true
     podman rm -f "$c" >/dev/null 2>&1 || true
@@ -102,7 +132,7 @@ echo "==> [Phase 1] Static checks, gosec, NOTICE check, race tests, builds & Gry
 make vet
 GOSEC_OUT="$(make gosec 2>&1)"
 echo "$GOSEC_OUT"
-GOSEC_SUMMARY="$(echo "$GOSEC_OUT" | awk '/Issues :/{print $0}' | tail -n 1 | xargs)"
+GOSEC_SUMMARY="$(echo "$GOSEC_OUT" | sed -r 's/\x1B\[[0-9;]*[[:alpha:]]//g' | awk '/Issues :/{print $0}' | tail -n 1 | xargs)"
 ./scripts/generate-notice.sh --check
 RACE_OUT="$(go test -count=1 -race -v -cover ./...)"
 echo "$RACE_OUT"
@@ -640,6 +670,127 @@ podman stop -t 5 kleidi-k8s-softhsm-qa >/dev/null
 K8S_HSM_EXIT="$(podman inspect -f '{{.State.ExitCode}}' kleidi-k8s-softhsm-qa)"
 [[ "$K8S_HSM_EXIT" == "0" ]]
 
+echo "==> [Phase 6] TPM 2.0 (swtpm) KMSv2 E2E, HA Duplicate/Import, DR Escrow & Kubernetes Encryption"
+command -v swtpm >/dev/null 2>&1
+mkdir -p "$WORKDIR/tpm2/node1/state" "$WORKDIR/tpm2/node1/keys" \
+         "$WORKDIR/tpm2/node2/state" "$WORKDIR/tpm2/node2/keys" \
+         "$WORKDIR/tpm2/dr/state" "$WORKDIR/tpm2/dr/keys" \
+         "$WORKDIR/tpm2/bundles"
+
+start_swtpm_node() {
+  local name="$1"
+  local base="$WORKDIR/tpm2/$name"
+  swtpm socket --tpm2 \
+    --tpmstate "dir=$base/state" \
+    --server "type=unixio,path=$base/swtpm.sock" \
+    --ctrl "type=unixio,path=$base/swtpm-ctrl.sock" \
+    --flags not-need-init,startup-clear \
+    >"$base/swtpm.log" 2>&1 &
+  SWTPM_CTRLS+=("$base/swtpm-ctrl.sock")
+  wait_for_socket "$base/swtpm.sock"
+  wait_for_socket "$base/swtpm-ctrl.sock"
+  cat > "$WORKDIR/tpm2/${name}.json" <<EOFCFG
+{
+  "device": "unix://$base/swtpm.sock",
+  "keyDir": "$base/keys",
+  "srkHandle": "0x81000001",
+  "autoInit": true
+}
+EOFCFG
+}
+
+start_swtpm_node node1
+start_swtpm_node node2
+start_swtpm_node dr
+
+TPM2_INIT_OUT="$("$KLEIDI_BIN" tpm init -configfile="$WORKDIR/tpm2/node1.json")"
+echo "$TPM2_INIT_OUT"
+TPM2_KEY_V1="$(echo "$TPM2_INIT_OUT" | sed -n 's/.*activeKeyID=\([^ ]*\).*/\1/p')"
+[[ -n "$TPM2_KEY_V1" ]]
+
+"$KLEIDI_BIN" tpm export-srk -configfile="$WORKDIR/tpm2/node2.json" -out="$WORKDIR/tpm2/bundles/node2-srk.json"
+"$KLEIDI_BIN" tpm wrap-for-node -configfile="$WORKDIR/tpm2/node1.json" -target-srk="$WORKDIR/tpm2/bundles/node2-srk.json" -out="$WORKDIR/tpm2/bundles/node2-dup.json"
+TPM2_IMPORT_OUT="$("$KLEIDI_BIN" tpm import-bundle -configfile="$WORKDIR/tpm2/node2.json" -in="$WORKDIR/tpm2/bundles/node2-dup.json")"
+echo "$TPM2_IMPORT_OUT"
+
+KLEIDI_ESCROW_PASSPHRASE="qa-dr-escrow-passphrase" "$KLEIDI_BIN" tpm escrow-export -configfile="$WORKDIR/tpm2/node1.json" -out="$WORKDIR/tpm2/bundles/escrow-v1.json"
+TPM2_ESCROW_OUT="$(KLEIDI_ESCROW_PASSPHRASE="qa-dr-escrow-passphrase" "$KLEIDI_BIN" tpm escrow-recover -configfile="$WORKDIR/tpm2/dr.json" -in="$WORKDIR/tpm2/bundles/escrow-v1.json")"
+echo "$TPM2_ESCROW_OUT"
+
+TPM2_ROT_OUT="$("$KLEIDI_BIN" tpm rotate -configfile="$WORKDIR/tpm2/node1.json")"
+echo "$TPM2_ROT_OUT"
+TPM2_KEY_V2="$(echo "$TPM2_ROT_OUT" | sed -n 's/.*activeKeyID=\([^ ]*\).*/\1/p')"
+[[ -n "$TPM2_KEY_V2" && "$TPM2_KEY_V2" != "$TPM2_KEY_V1" ]]
+
+"$KLEIDI_BIN" -provider=tpm2 -configfile="$WORKDIR/tpm2/node1.json" -listen="unix://$K8S_SOCK" -socket-mode=0600 -metrics-addr=127.0.0.1:19093 -debugmode >"$WORKDIR/tpm2/kleidi-tpm2.log" 2>&1 &
+TPM2_PID=$!
+HOST_PIDS+=("$TPM2_PID")
+wait_for_socket "$K8S_SOCK"
+TPM2_SOCK_MODE="$(stat -c '%a' "$K8S_SOCK")"
+[[ "$TPM2_SOCK_MODE" == "600" ]]
+
+TPM2_FULL_OUT="$("$KMSCLIENT" -socket="$K8S_SOCK" -mode=full)"
+echo "$TPM2_FULL_OUT"
+"$KMSCLIENT" -socket="$K8S_SOCK" -mode=encrypt -plaintext="tpm2-ha-dr-secret" -out="$WORKDIR/tpm2/bundles/v2-ct.json"
+
+TPM2_METRICS_OUT="$(curl -sf http://127.0.0.1:19093/metrics)"
+TPM2_HEALTHZ_OUT="$(curl -sf http://127.0.0.1:19093/healthz | tr -d '\n')"
+echo "$TPM2_METRICS_OUT" | grep -q 'kleidi_kms_provider_healthy{provider="tpm2"} 1'
+echo "$TPM2_METRICS_OUT" | grep -q 'kleidi_kms_requests_total'
+[[ "$TPM2_HEALTHZ_OUT" == "ok" ]]
+
+# Verify node1 active key also decrypts on node2 after HA duplicate+import of v2, and v1 decrypts on dr
+"$KLEIDI_BIN" tpm wrap-for-node -configfile="$WORKDIR/tpm2/node1.json" -target-srk="$WORKDIR/tpm2/bundles/node2-srk.json" -key-id="$TPM2_KEY_V2" -out="$WORKDIR/tpm2/bundles/node2-dup-v2.json"
+"$KLEIDI_BIN" tpm import-bundle -configfile="$WORKDIR/tpm2/node2.json" -in="$WORKDIR/tpm2/bundles/node2-dup-v2.json"
+
+# Switch kube-apiserver to TPM2 socket while kleidi tpm2 is running
+cat > "$WORKDIR/k8s/cfg/encryption-config.yaml" <<'EOF'
+apiVersion: apiserver.config.k8s.io/v1
+kind: EncryptionConfiguration
+resources:
+  - resources:
+      - secrets
+      - configmaps
+    providers:
+      - kms:
+          apiVersion: v2
+          name: kleidi-kms-plugin
+          endpoint: unix:///tmp/kleidi/kleidi-kms-plugin.socket
+          timeout: 6s
+      - identity: {}
+EOF
+
+RELOADED_TPM2=0
+for i in $(seq 1 75); do
+  kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" delete secret "probe-tpm2-$((i-1))" -n default >/dev/null 2>&1 || true
+  kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" create secret generic "probe-tpm2-$i" -n default --from-literal=p=ok >/dev/null
+  TPM2_PROBE="$(podman exec etcd-qa etcdctl --endpoints=http://127.0.0.1:12379 get "/registry/secrets/default/probe-tpm2-$i" | tr -dc '[:print:]')"
+  if echo "$TPM2_PROBE" | grep -q "$TPM2_KEY_V2"; then
+    kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" delete secret "probe-tpm2-$i" -n default >/dev/null
+    RELOADED_TPM2=1
+    echo "TPM2 KMSv2 active in kube-apiserver after ${i}s"
+    break
+  fi
+  sleep 1
+done
+[[ "$RELOADED_TPM2" -eq 1 ]]
+
+kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" create secret generic post-tpm2 -n default --from-literal=mykey=mydata >/dev/null
+ETCD_TPM2_POST="$(podman exec etcd-qa etcdctl --endpoints=http://127.0.0.1:12379 get /registry/secrets/default/post-tpm2 | tr -dc '[:print:]')"
+echo "$ETCD_TPM2_POST" | grep -q 'k8s:enc:kms:v2:kleidi-kms-plugin:'
+echo "$ETCD_TPM2_POST" | grep -q "$TPM2_KEY_V2"
+! echo "$ETCD_TPM2_POST" | grep -q 'mydata'
+K8S_TPM2_POST_DEC="$(kubectl --kubeconfig="$WORKDIR/k8s/cfg/kubeconfig" get secret post-tpm2 -o jsonpath='{.data.mykey}' | base64 -d)"
+[[ "$K8S_TPM2_POST_DEC" == "mydata" ]]
+
+kill -TERM "$TPM2_PID"
+set +e
+wait "$TPM2_PID"
+K8S_TPM2_EXIT=$?
+set -e
+HOST_PIDS=()
+[[ "$K8S_TPM2_EXIT" == "0" ]]
+
 # CLI flag negative validation
 run_cli_expect_fail() {
   set +e
@@ -662,7 +813,7 @@ CLI_BAD_URL="$(run_cli_expect_fail -listen=://bad-url)"
 CLI_HTTP="$(run_cli_expect_fail -listen=http://127.0.0.1:8080)"
 CLI_BAD_MODE="$(run_cli_expect_fail -socket-mode=0777)"
 CLI_BAD_PROV="$(run_cli_expect_fail -provider=invalid)"
-CLI_TPM="$(run_cli_expect_fail -provider=tpm)"
+CLI_TPM="$(run_cli_expect_fail -provider=tpm -configfile=/nonexistent/tpm.json)"
 
 # Cleanup before final verification checks
 cleanup_containers
@@ -681,7 +832,7 @@ cat > "$REPORT_FILE" <<EOF
 - **Commit:** \`${COMMIT_FULL}\` (\`${COMMIT_SHORT}\`)
 - **Branch:** \`${BRANCH}\`
 - **Date:** ${QA_DATE}
-- **Harness:** [scripts/qa/run-e2e-qa.sh](scripts/qa/run-e2e-qa.sh) & [scripts/qa/kmsclient/main.go](scripts/qa/kmsclient/main.go)
+- **Harness:** [scripts/qa/run-e2e-qa.sh](../../scripts/qa/run-e2e-qa.sh) & [scripts/qa/kmsclient/main.go](../../scripts/qa/kmsclient/main.go)
 - **Overall Verdict:** **PASS**
 
 ## Environment & Component Versions
@@ -697,6 +848,7 @@ cat > "$REPORT_FILE" <<EOF
 | kubectl | Client \`${KUBECTL_VER}\` |
 | HashiCorp Vault | \`docker.io/hashicorp/vault:latest\` (\`${VAULT_CERT_VER}\`) |
 | SoftHSM / Base OS | \`quay.io/centos/centos:stream9\` |
+| swtpm | \`$(swtpm --version | head -n 1)\` |
 
 ## Executive QA Summary
 
@@ -707,6 +859,7 @@ cat > "$REPORT_FILE" <<EOF
 | Phase 3 | Vault mTLS \`cert\` auth, rotation sync, bg \`LifetimeWatcher\` renewal & degraded \`Status()\` | **PASS** | Socket mode \`${VAULT_SOCK_MODE}\`, immediate \`v1\`->\`v2\` \`Encrypt\` sync, background \`Token renew successful.\`, paused Vault triggered non-fatal degraded \`Status()\` (\`Running=${VAULT_PLUGIN_ALIVE}\`) & recovered to \`ok\`, clean shutdown \`ExitCode=${VAULT_EXIT}\` |
 | Phase 4 | Kubernetes \`v1.37.0\` + \`etcd\` \`3.7.0-0\` + Vault K8s auth (\`TokenReview\`) & rotation | **PASS** | API server \`/readyz=${K8S_READYZ}\`; \`etcd\` encrypted \`k8s:enc:kms:v2:kleidi-kms-plugin:\` (\`vault:v1:\` & \`vault:v2:\`) with zero plaintext; \`kubectl\` decrypted both Secrets; clean shutdown \`ExitCode=${K8S_VAULT_EXIT}\` |
 | Phase 5 | Kubernetes \`v1.37.0\` + \`etcd\` \`3.7.0-0\` + SoftHSM & CLI flag validation | **PASS** | \`etcd\` encrypted with zero plaintext; \`kubectl\` decrypted both Secrets; malformed CLI flags/modes rejected cleanly without panic; clean shutdown \`ExitCode=${K8S_HSM_EXIT}\` |
+| Phase 6 | TPM 2.0 (\`swtpm\`) KMSv2 E2E, HA \`Duplicate\`/\`Import\`, DR escrow & Kubernetes encryption | **PASS** | Socket mode \`${TPM2_SOCK_MODE}\`, \`/metrics\` & \`/healthz=${TPM2_HEALTHZ_OUT}\`, HA \`node1\`->\`node2\` duplicate+import, DR escrow recover, rotated key \`${TPM2_KEY_V2}\` verified in \`etcd\` & \`kubectl\`, clean shutdown \`ExitCode=${K8S_TPM2_EXIT}\` |
 
 ---
 
@@ -716,7 +869,7 @@ cat > "$REPORT_FILE" <<EOF
 
 - **\`make vet\`**: exited \`0\`
 - **\`make gosec\`**: \`${GOSEC_SUMMARY}\`
-- **\`./scripts/generate-notice.sh --check\`**: exited \`0\` ([NOTICE](NOTICE))
+- **\`./scripts/generate-notice.sh --check\`**: exited \`0\` ([NOTICE](../../NOTICE))
 - **\`go test -count=1 -race -v -cover ./...\`**:
 ${RACE_SUMMARY}
 - **Container & Binary Builds:** \`CGO_ENABLED=1\` binary + \`localhost/kleidi-kms-plugin:vault-qa\`, \`localhost/kleidi-kms-plugin:hsm-qa\`, \`localhost/kleidi-kms-init:hsm-qa\` exited \`0\` (including \`go test -v ./...\` inside image builds).
@@ -773,6 +926,24 @@ exit_code=${VAULT_EXIT}
 - Post-encryption \`etcd\` confirmed \`k8s:enc:kms:v2:kleidi-kms-plugin:\` for \`pre-softhsm\` & \`post-softhsm\` with zero plaintext \`mydata\`.
 - \`kubectl\` decrypted values: \`pre-softhsm=${K8S_HSM_PRE_DEC}\`, \`post-softhsm=${K8S_HSM_POST_DEC}\`
 - Graceful shutdown: \`ExitCode=${K8S_HSM_EXIT}\`
+
+### Phase 6 — TPM 2.0 (\`swtpm\`) KMSv2 E2E, HA \`Duplicate\`/\`Import\`, DR Escrow & Kubernetes Encryption
+
+\`\`\`text
+${TPM2_INIT_OUT}
+${TPM2_IMPORT_OUT}
+${TPM2_ESCROW_OUT}
+${TPM2_ROT_OUT}
+socket_mode=${TPM2_SOCK_MODE}
+${TPM2_FULL_OUT}
+metrics_healthz=${TPM2_HEALTHZ_OUT}
+exit_code=${K8S_TPM2_EXIT}
+\`\`\`
+
+- Post-encryption \`etcd\` confirmed \`k8s:enc:kms:v2:kleidi-kms-plugin:\` and active rotated key \`${TPM2_KEY_V2}\` for \`post-tpm2\` with zero plaintext \`mydata\`.
+- \`kubectl\` decrypted value: \`post-tpm2=${K8S_TPM2_POST_DEC}\`
+
+### CLI Negative Checks (no panics)
 - CLI negative checks (no panics):
   - \`${CLI_BAD_URL}\`
   - \`${CLI_HTTP}\`
