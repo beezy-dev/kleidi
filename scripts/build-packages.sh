@@ -7,6 +7,10 @@ cd "$ROOT_DIR"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist}"
 VERSION="${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo 0.0.0-dev)}"
 VERSION="${VERSION#v}"
+# Debian dpkg requires package versions to start with a digit (shallow checkouts without tags return a bare SHA).
+if [[ ! "$VERSION" =~ ^[0-9] ]]; then
+  VERSION="0.0.0-${VERSION}"
+fi
 ARCHS="${ARCHS:-amd64 arm64}"
 NFPM_VERSION="${NFPM_VERSION:-v2.45.0}"
 
