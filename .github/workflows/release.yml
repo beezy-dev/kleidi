@@ -7,13 +7,14 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  packages: write
-  id-token: write
+  contents: read
 
 jobs:
   release-packages:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -26,7 +27,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Install Syft for SPDX SBOM generation
-        run: curl -sSfL https://get.anchore.io/syft | sudo sh -s -- -b /usr/local/bin
+        uses: anchore/sbom-action/download-syft@v0
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@v3
@@ -59,6 +60,10 @@ jobs:
 
   release-containers:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -106,12 +111,19 @@ jobs:
           OWNER_LOWER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
           IMAGE="ghcr.io/${OWNER_LOWER}/${{ matrix.image_name }}"
           TAG_VER="${GITHUB_REF_NAME:-${GITHUB_SHA::7}}"
-          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
-          if [ "${{ matrix.name }}" = "pure" ]; then
-            echo "tags=${IMAGE}:${{ matrix.tag_prefix }}${TAG_VER},${IMAGE}:${{ matrix.tag_prefix }}latest,${IMAGE}:${TAG_VER}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tags=${IMAGE}:${{ matrix.tag_prefix }}${TAG_VER},${IMAGE}:${{ matrix.tag_prefix }}latest" >> "$GITHUB_OUTPUT"
+          IS_STABLE=false
+          if [[ "${GITHUB_REF}" == refs/tags/v* && "${TAG_VER}" != *-* ]]; then
+            IS_STABLE=true
           fi
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+          TAGS="${IMAGE}:${{ matrix.tag_prefix }}${TAG_VER}"
+          if [ "${{ matrix.name }}" = "pure" ]; then
+            TAGS="${TAGS},${IMAGE}:${TAG_VER}"
+          fi
+          if [ "$IS_STABLE" = "true" ]; then
+            TAGS="${TAGS},${IMAGE}:${{ matrix.tag_prefix }}latest"
+          fi
+          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
           echo "version=${TAG_VER}" >> "$GITHUB_OUTPUT"
 
       - name: Build single-arch image for Grype & SPDX verification

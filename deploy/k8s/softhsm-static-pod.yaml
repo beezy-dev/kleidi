@@ -1,5 +1,9 @@
 ---
 # Hardened non-root Static Pod manifest for /etc/kubernetes/manifests/ using SoftHSMv2 PKCS#11.
+#
+# Host prerequisites (Kubernetes fsGroup does not apply to hostPath volumes):
+#   sudo install -d -m 0750 -o 65532 -g 65532 /tmp/kleidi /var/lib/softhsm/tokens
+#   sudo chown root:65532 /opt/kleidi/config.json && sudo chmod 0640 /opt/kleidi/config.json
 apiVersion: v1
 kind: Pod
 metadata:
@@ -20,8 +24,9 @@ spec:
       type: RuntimeDefault
   initContainers:
     - name: kleidi-kms-init
+      # Pin to an immutable release tag (e.g. hsm-v2.0.0) in production for offline cold-boot safety.
       image: ghcr.io/beezy-dev/kleidi-kms-init:hsm-latest
-      imagePullPolicy: Always
+      imagePullPolicy: IfNotPresent
       args:
         - /opt/kleidi/config.json
       securityContext:
@@ -30,6 +35,13 @@ spec:
         capabilities:
           drop:
             - ALL
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 300m
+          memory: 256Mi
       volumeMounts:
         - name: softhsm-tokens
           mountPath: /var/lib/softhsm/tokens
@@ -40,8 +52,9 @@ spec:
           mountPath: /tmp
   containers:
     - name: kleidi-kms-plugin
+      # Pin to an immutable release tag (e.g. hsm-v2.0.0) in production for offline cold-boot safety.
       image: ghcr.io/beezy-dev/kleidi-kms-plugin:hsm-latest
-      imagePullPolicy: Always
+      imagePullPolicy: IfNotPresent
       args:
         - -provider=softhsm
         - -configfile=/opt/kleidi/config.json

@@ -1,5 +1,5 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/bin/sh
+set -eu
 
 if command -v systemd-sysusers >/dev/null 2>&1; then
   systemd-sysusers /usr/lib/sysusers.d/kleidi.conf || true
@@ -28,6 +28,6 @@ if getent group kleidi >/dev/null 2>&1; then
   chown root:kleidi /etc/kleidi /etc/kleidi/kleidi.env /etc/kleidi/config.json 2>/dev/null || true
 fi
 
-if [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1; then
+if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload || true
 fi

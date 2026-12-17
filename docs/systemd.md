@@ -120,7 +120,7 @@ Pure-Go binaries (`CGO_ENABLED=0`) intentionally return `softhsm/pkcs11 provider
 
 `kleidi.service` orders `Before=kubelet.service` so the KMSv2 Unix socket (`/run/kleidi/kleidi-kms-plugin.socket`) is ready (`sd_notify` `READY=1`) before `kube-apiserver` starts:
 
-- Point `EncryptionConfiguration`'s `kms.endpoint` at `unix:///run/kleidi/kleidi-kms-plugin.socket` (or set `KLEIDI_LISTEN=unix:///tmp/kleidi/kleidi-kms-plugin.socket` for drop-in parity with existing configs).
+- Point `EncryptionConfiguration`'s `kms.endpoint` at `unix:///run/kleidi/kleidi-kms-plugin.socket`. (Because `kleidi.service` enables `PrivateTmp=yes` and `ProtectSystem=strict`, placing the socket under `/tmp/kleidi` requires an explicit drop-in overriding `PrivateTmp=no` and `ReadWritePaths=/tmp/kleidi` so `kube-apiserver` can see the host path.)
 - Unit security directives include `NoNewPrivileges=yes`, `ProtectSystem=strict`, `PrivateTmp=yes`, `ProtectHome=yes`, `MemoryDenyWriteExecute=yes`, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, `DevicePolicy=closed`, `DeviceAllow=/dev/tpmrm0 rw`, and `ReadWritePaths=/var/lib/kleidi /run/kleidi`.
 
 ---

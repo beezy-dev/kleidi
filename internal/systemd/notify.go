@@ -27,9 +27,14 @@ func Notify(state string) (bool, error) {
 }
 
 // NotifySocket sends a sd_notify datagram containing state to sockPath.
+// Per sd_notify(3), sockPath must be an absolute path (starting with '/') or
+// an abstract namespace socket (starting with '@') of length at least 2.
 func NotifySocket(sockPath, state string) (bool, error) {
 	if sockPath == "" {
 		return false, errors.New("systemd notify socket path cannot be empty")
+	}
+	if len(sockPath) < 2 || (sockPath[0] != '/' && sockPath[0] != '@') {
+		return false, errors.New("systemd notify socket path must start with '/' or '@'")
 	}
 	if state == "" {
 		return false, errors.New("systemd notify state cannot be empty")

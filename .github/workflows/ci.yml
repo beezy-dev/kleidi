@@ -197,12 +197,13 @@ jobs:
       - name: Build hardened OCI images
         run: |
           docker build -f Containerfile-kleidi-kms-pure -t kleidi-kms-plugin:pure-ci --build-arg VERSION="${GITHUB_SHA::7}" .
+          docker build -f Containerfile-kleidi-kms-vault -t kleidi-kms-plugin:vault-ci --build-arg VERSION="${GITHUB_SHA::7}" .
           docker build -f Containerfile-kleidi-kms-hsm -t kleidi-kms-plugin:hsm-ci --build-arg VERSION="${GITHUB_SHA::7}" .
           docker build -f configuration/kleidi-init/Containerfile -t kleidi-kms-init:hsm-ci .
 
       - name: Verify non-root user and pure-Go footprint
         run: |
-          for img in kleidi-kms-plugin:pure-ci kleidi-kms-plugin:hsm-ci kleidi-kms-init:hsm-ci; do
+          for img in kleidi-kms-plugin:pure-ci kleidi-kms-plugin:vault-ci kleidi-kms-plugin:hsm-ci kleidi-kms-init:hsm-ci; do
             USER_CFG="$(docker inspect -f '{{.Config.User}}' "$img")"
             echo "$img User=$USER_CFG"
             test "$USER_CFG" = "65532:65532"
@@ -215,6 +216,14 @@ jobs:
         uses: anchore/scan-action@v6
         with:
           image: "kleidi-kms-plugin:pure-ci"
+          only-fixed: true
+          fail-build: true
+          severity-cutoff: high
+
+      - name: Scan Vault OCI image with Grype
+        uses: anchore/scan-action@v6
+        with:
+          image: "kleidi-kms-plugin:vault-ci"
           only-fixed: true
           fail-build: true
           severity-cutoff: high

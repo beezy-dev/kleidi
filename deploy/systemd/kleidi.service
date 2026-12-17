@@ -25,7 +25,7 @@ StateDirectoryMode=0700
 ConfigurationDirectory=kleidi
 ConfigurationDirectoryMode=0750
 
-ExecStart=/usr/bin/kleidi-kms-plugin -provider=${KLEIDI_PROVIDER} -configfile=${KLEIDI_CONFIGFILE} -listen=${KLEIDI_LISTEN} -socket-mode=${KLEIDI_SOCKET_MODE} ${KLEIDI_EXTRA_ARGS}
+ExecStart=/usr/bin/kleidi-kms-plugin -provider=${KLEIDI_PROVIDER} -configfile=${KLEIDI_CONFIGFILE} -listen=${KLEIDI_LISTEN} -socket-mode=${KLEIDI_SOCKET_MODE} $KLEIDI_EXTRA_ARGS
 Restart=on-failure
 RestartSec=5s
 TimeoutStartSec=30s

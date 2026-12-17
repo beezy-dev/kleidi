@@ -1,5 +1,9 @@
 ---
 # Hardened non-root Static Pod manifest for /etc/kubernetes/manifests/ using HashiCorp Vault mTLS cert auth.
+#
+# Host prerequisites (Kubernetes fsGroup does not apply to hostPath volumes):
+#   sudo install -d -m 0750 -o 65532 -g 65532 /tmp/kleidi
+#   sudo chown -R root:65532 /opt/kleidi/config.json /etc/kleidi/tls && sudo chmod 0640 /opt/kleidi/config.json /etc/kleidi/tls/*
 apiVersion: v1
 kind: Pod
 metadata:
@@ -20,8 +24,9 @@ spec:
       type: RuntimeDefault
   containers:
     - name: kleidi-kms-plugin
+      # Pin to an immutable release tag (e.g. pure-v2.0.0) in production for offline cold-boot safety.
       image: ghcr.io/beezy-dev/kleidi-kms-plugin:pure-latest
-      imagePullPolicy: Always
+      imagePullPolicy: IfNotPresent
       args:
         - -provider=hvault
         - -configfile=/opt/kleidi/config.json

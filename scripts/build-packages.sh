@@ -65,6 +65,6 @@ for arch in $ARCHS; do
   rm -rf "$stage_dir" "$bin_dir"
 done
 
-(cd "$OUT_DIR" && sha256sum kleidi_*.* > SHA256SUMS)
+(cd "$OUT_DIR" && sha256sum "kleidi_${VERSION}_"*.* > SHA256SUMS)
 echo "==> Packages written to $OUT_DIR:"
 ls -lh "$OUT_DIR"

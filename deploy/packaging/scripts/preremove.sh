@@ -1,10 +1,10 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/bin/sh
+set -eu
 
-# Handle both deb ("remove") and rpm (arg "$1" -eq 0) uninstall cases cleanly.
+# Handle both deb ("remove") and rpm (arg "$1" = 0) uninstall cases cleanly.
 action="${1:-}"
-if [[ "$action" == "remove" ]] || [[ "$action" == "0" ]]; then
-  if [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1; then
+if [ "$action" = "remove" ] || [ "$action" = "0" ]; then
+  if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     systemctl stop kleidi.service 2>/dev/null || true
     systemctl disable kleidi.service 2>/dev/null || true
   fi
