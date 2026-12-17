@@ -212,6 +212,7 @@ Before TPM 2.0 can safely replace Vault or HSM in production clusters, the `v2` 
   2. Real-hardware `/dev/tpmrm0` benchmarks quantify `Encrypt`/`Decrypt`/`Status` latency and throughput against Vault and SoftHSM.
   3. Node replacement + `TPM2_Duplicate`/`TPM2_Import` join + offline escrow recovery drill succeeds with zero data loss.
   4. OS kernel/package upgrade test confirms PCR policy design does not break decryption on reboot.
+- **Phase 2 code-review hardening (implemented):** fsync'd atomic key persistence with rotation rollback, refusal to overwrite or equal-version-displace keys on HA import, stronger escrow passphrase/iteration bounds, `authValueFile`, SRK creation only on `TPM_RC_HANDLE`, non-blocking health probes during rotation, and emulator-transport warnings. Details: [docs/tpm2.md](docs/tpm2.md). Still open: validation of `TPM2_Duplicate` objects on real hardware (gate item 2).
 - **Post-Evaluation Decision (`v2.1+`):** Based on the Phase 2 evaluation report, decide whether to recommend TPM 2.0 as Kleidi's default standalone/edge backend, document clear "When to keep Vault vs. switch to TPM 2.0" guidance, and evaluate deprecating SoftHSM/PKCS#11 in a future release.
 
 ---

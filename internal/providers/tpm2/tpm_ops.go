@@ -41,6 +41,11 @@ func ensureSRK(rwc transport.TPM, persistentHandle tpm2.TPMHandle) (tpm2.TPMHand
 		}
 		return persistentHandle, readRsp.Name, pub, false, nil
 	}
+	// Only a missing handle justifies creating a new SRK; any other failure
+	// (busy, locality, lockout...) must surface rather than create a mismatched key.
+	if !errors.Is(err, tpm2.TPMRCHandle) {
+		return 0, tpm2.TPM2BName{}, nil, false, fmt.Errorf("TPM2_ReadPublic SRK 0x%08x failed: %w", uint32(persistentHandle), err)
+	}
 
 	primaryRsp, err := tpm2.CreatePrimary{
 		PrimaryHandle: tpm2.TPMRHOwner,

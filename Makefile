@@ -1,6 +1,6 @@
 default: help
 
-.PHONY: help vet gosec test build build-dev scan notice notice-check qa commit
+.PHONY: help vet gosec test build build-dev scan notice notice-check qa qa-tpm2 commit
 
 help: ## show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "%-12s %s\n", $$1, $$2}'
@@ -31,6 +31,9 @@ notice-check: ## verify NOTICE file is up to date
 
 qa: ## run repeatable end-to-end QA suite
 	./scripts/qa/run-e2e-qa.sh
+
+qa-tpm2: ## run standalone TPM 2.0 (swtpm) E2E QA (no containers needed)
+	./scripts/qa/run-tpm2-qa.sh
 
 commit: ## quick commit
 	git add --all . && git commit -m "makefile commit"

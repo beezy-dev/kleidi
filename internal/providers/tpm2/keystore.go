@@ -86,7 +86,32 @@ func writeJSONAtomic(dir, filename string, value any) error {
 		return err
 	}
 	cleanupTmp = false
-	return nil
+	return syncDir(cleanDir)
+}
+
+// syncDir fsyncs a directory so a preceding rename survives power loss.
+func syncDir(dir string) error {
+	d, err := os.Open(dir) // #nosec G304 -- directory derived from configured KeyDir
+	if err != nil {
+		return err
+	}
+	syncErr := d.Sync()
+	closeErr := d.Close()
+	if syncErr != nil {
+		return fmt.Errorf("fsync directory %q: %w", dir, syncErr)
+	}
+	return closeErr
+}
+
+// RemoveKeyRecord deletes a persisted key record (used to roll back a failed rotation).
+func RemoveKeyRecord(keyDir, keyID string) error {
+	if err := validateRecordFilename(keyID); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(filepath.Clean(keyDir), keyID+".json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return syncDir(filepath.Clean(keyDir))
 }
 
 // SaveKeyRecord atomically persists a sealed KEK record in keyDir.
@@ -141,6 +166,7 @@ func LoadAllKeyRecords(keyDir string) ([]*SealedKeyRecord, error) {
 	}
 
 	var records []*SealedKeyRecord
+	seen := make(map[string]string)
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -161,6 +187,13 @@ func LoadAllKeyRecords(keyDir string) ([]*SealedKeyRecord, error) {
 		if err := validateRecordFilename(rec.KeyID); err != nil {
 			return nil, err
 		}
+		if want := rec.KeyID + ".json"; name != want {
+			return nil, fmt.Errorf("key record %q does not match its keyID %q (expected filename %q)", recPath, rec.KeyID, want)
+		}
+		if prev, dup := seen[rec.KeyID]; dup {
+			return nil, fmt.Errorf("duplicate keyID %q in %q and %q", rec.KeyID, prev, recPath)
+		}
+		seen[rec.KeyID] = recPath
 		records = append(records, &rec)
 	}
 

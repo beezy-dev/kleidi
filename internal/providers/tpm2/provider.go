@@ -24,6 +24,7 @@ const (
 	healthOK          = "ok"
 	healthNOK         = "nok"
 	kekByteSize       = 32
+	statusLockWait    = 2 * time.Second
 )
 
 var _ core.Provider = &Service{}
@@ -224,6 +225,8 @@ func (s *Service) createSealedKeyVersion(version int, authValue []byte) (*Sealed
 		return nil, nil, err
 	}
 	if err := SaveActiveKeyID(s.cfg.KeyDir, rec.KeyID); err != nil {
+		// Roll back so disk never holds a record the in-memory state does not know about.
+		_ = RemoveKeyRecord(s.cfg.KeyDir, rec.KeyID)
 		return nil, nil, err
 	}
 	return rec, aead, nil
@@ -284,6 +287,9 @@ func (s *Service) getKey(keyID string) (cipher.AEAD, bool) {
 }
 
 // Encrypt seals plaintext under the active TPM-protected AES-256-GCM key.
+//
+// Nonces are random 96-bit values, so a single key must not protect more than
+// ~2^32 messages (NIST SP 800-38D); operators must rotate keys well before that.
 func (s *Service) Encrypt(ctx context.Context, uid string, plaintext []byte) (*service.EncryptResponse, error) {
 	zap.L().Debug("Received encrypt request", zap.String("uid", uid))
 	if err := ctx.Err(); err != nil {
@@ -345,6 +351,26 @@ func (s *Service) Decrypt(ctx context.Context, uid string, req *service.DecryptR
 	return plaintext, nil
 }
 
+// tryLockTPM attempts to acquire tpmMu within wait, honoring ctx.
+func (s *Service) tryLockTPM(ctx context.Context, wait time.Duration) bool {
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if s.tpmMu.TryLock() {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-deadline.C:
+			return false
+		case <-tick.C:
+		}
+	}
+}
+
 // Status probes the live TPM 2.0 device and verifies the active AEAD key.
 func (s *Service) Status(ctx context.Context) (*service.StatusResponse, error) {
 	activeID, aead := s.getActiveKey()
@@ -361,19 +387,25 @@ func (s *Service) Status(ctx context.Context) (*service.StatusResponse, error) {
 		return respNOK, errors.New("no active TPM key loaded")
 	}
 
-	s.tpmMu.Lock()
-	rwc := s.rwc
-	var probeErr error
-	if rwc == nil {
-		probeErr = errors.New("tpm2 transport is closed")
-	} else {
-		probeErr = probeCapability(rwc)
-	}
-	s.tpmMu.Unlock()
+	// Never let a long TPM operation (e.g. rotation) stall health probes: if the
+	// TPM is busy, the in-flight operation is itself proof of liveness, so fall
+	// back to the in-memory AEAD self-test below.
+	if s.tryLockTPM(ctx, statusLockWait) {
+		rwc := s.rwc
+		var probeErr error
+		if rwc == nil {
+			probeErr = errors.New("tpm2 transport is closed")
+		} else {
+			probeErr = probeCapability(rwc)
+		}
+		s.tpmMu.Unlock()
 
-	if probeErr != nil {
-		zap.L().Error("TPM 2.0 capability probe failed", zap.Error(probeErr))
-		return respNOK, probeErr
+		if probeErr != nil {
+			zap.L().Error("TPM 2.0 capability probe failed", zap.Error(probeErr))
+			return respNOK, probeErr
+		}
+	} else {
+		zap.L().Debug("TPM busy; skipping capability probe for this health check")
 	}
 
 	if _, err := s.Encrypt(ctx, "healthz", []byte("healthy")); err != nil {

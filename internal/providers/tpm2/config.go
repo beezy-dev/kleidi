@@ -33,13 +33,16 @@ type PCRPolicyConfig struct {
 
 // Config configures the Kleidi TPM 2.0 provider.
 type Config struct {
-	Device       string          `json:"device"`
-	KeyDir       string          `json:"keyDir"`
-	ActiveKeyID  string          `json:"activeKeyID,omitempty"`
-	SRKHandle    string          `json:"srkHandle,omitempty"`
-	AuthValueEnv string          `json:"authValueEnv,omitempty"`
-	PCRPolicy    PCRPolicyConfig `json:"pcrPolicy"`
-	AutoInit     *bool           `json:"autoInit,omitempty"`
+	Device       string `json:"device"`
+	KeyDir       string `json:"keyDir"`
+	ActiveKeyID  string `json:"activeKeyID,omitempty"`
+	SRKHandle    string `json:"srkHandle,omitempty"`
+	AuthValueEnv string `json:"authValueEnv,omitempty"`
+	// AuthValueFile is preferred over AuthValueEnv: environment variables are
+	// readable via /proc/<pid>/environ, a 0600 file (e.g. a mounted Secret) is not.
+	AuthValueFile string          `json:"authValueFile,omitempty"`
+	PCRPolicy     PCRPolicyConfig `json:"pcrPolicy"`
+	AutoInit      *bool           `json:"autoInit,omitempty"`
 }
 
 // AutoInitEnabled returns whether empty KeyDirs automatically initialize a v1 KEK.
@@ -74,6 +77,18 @@ func (c *Config) Validate() error {
 	if _, err := c.ParseSRKHandle(); err != nil {
 		return err
 	}
+	if c.AuthValueFile != "" {
+		// Fail closed: never silently seal keys without the configured authValue.
+		data, err := os.ReadFile(filepath.Clean(c.AuthValueFile)) // #nosec G304 -- operator-supplied config path
+		if err != nil {
+			return fmt.Errorf("authValueFile %q unreadable: %w", c.AuthValueFile, err)
+		}
+		empty := len(strings.TrimRight(string(data), "\r\n")) == 0
+		zeroBytes(data)
+		if empty {
+			return fmt.Errorf("authValueFile %q is empty", c.AuthValueFile)
+		}
+	}
 	if c.PCRPolicy.Enabled {
 		if !strings.EqualFold(c.PCRPolicy.Bank, "sha256") {
 			return fmt.Errorf("unsupported PCR bank %q (only sha256 is supported)", c.PCRPolicy.Bank)
@@ -103,9 +118,23 @@ func (c *Config) ParseSRKHandle() (tpm2.TPMHandle, error) {
 	return tpm2.TPMHandle(uint32(parsed)), nil
 }
 
-// ResolveAuthValue returns the optional TPM authValue bytes read from AuthValueEnv.
+// ResolveAuthValue returns the optional TPM authValue bytes, read from
+// AuthValueFile (preferred) or AuthValueEnv. Trailing newlines are trimmed from files.
 func (c *Config) ResolveAuthValue() []byte {
-	if c == nil || c.AuthValueEnv == "" {
+	if c == nil {
+		return nil
+	}
+	if c.AuthValueFile != "" {
+		data, err := os.ReadFile(filepath.Clean(c.AuthValueFile)) // #nosec G304 -- operator-supplied config path
+		if err == nil {
+			val := []byte(strings.TrimRight(string(data), "\r\n"))
+			zeroBytes(data)
+			if len(val) > 0 {
+				return val
+			}
+		}
+	}
+	if c.AuthValueEnv == "" {
 		return nil
 	}
 	val := os.Getenv(c.AuthValueEnv)

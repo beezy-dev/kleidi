@@ -26,6 +26,8 @@ More here: [Implementation](docs/architecture.md)
 * Binary build (CGO enabled): `CGO_ENABLED=1 GO111MODULE=on go build -o kleidi-kms-plugin ./cmd/kleidi`
 * Container images: `make build` (`./prdContainerBuild.sh`)
 * Vulnerability scan: `make scan` (`grype dir:.`)
+* Full E2E QA suite: `make qa` (`./scripts/qa/run-e2e-qa.sh`; needs `podman`, `kubectl`, `grype`, `swtpm`, network; writes `docs/qa/qa-<commit>.md`)
+* TPM 2.0 only E2E QA: `make qa-tpm2` (`./scripts/qa/run-tpm2-qa.sh`; needs only `go`, `swtpm`, `curl`)
 * Automated CI: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (`go vet`, `gosec`, `go test -race`, CGO build, and Grype scans)
 
 # Deployments

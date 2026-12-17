@@ -19,6 +19,12 @@ const (
 	escrowKDFName       = "pbkdf2-sha256"
 	escrowIterations    = 600000
 	escrowSaltBytes     = 32
+
+	// escrowMinPassphraseLen guards the offline-brute-forceable DR bundle.
+	escrowMinPassphraseLen = 16
+	// Accepted PBKDF2 iteration bounds when reading a bundle (DoS / downgrade guard).
+	escrowMinIterations = 100000
+	escrowMaxIterations = 10000000
 )
 
 // EscrowBundle stores an offline passphrase-encrypted disaster-recovery backup of a KEK.
@@ -41,8 +47,8 @@ func ExportEscrow(cfg *Config, keyID, passphrase string) (*EscrowBundle, error) 
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	if len(passphrase) < 12 {
-		return nil, errors.New("escrow passphrase must be at least 12 characters")
+	if len(passphrase) < escrowMinPassphraseLen {
+		return nil, fmt.Errorf("escrow passphrase must be at least %d characters", escrowMinPassphraseLen)
 	}
 
 	records, err := LoadAllKeyRecords(cfg.KeyDir)
@@ -133,8 +139,11 @@ func RecoverFromEscrow(cfg *Config, bundle *EscrowBundle, passphrase string) (*S
 	if bundle == nil || bundle.KeyID == "" {
 		return nil, errors.New("escrow bundle cannot be empty")
 	}
-	if bundle.Version != escrowFormatVersion || bundle.KDF != escrowKDFName || bundle.Iterations <= 0 {
+	if bundle.Version != escrowFormatVersion || bundle.KDF != escrowKDFName {
 		return nil, fmt.Errorf("unsupported escrow bundle format version=%d kdf=%q", bundle.Version, bundle.KDF)
+	}
+	if bundle.Iterations < escrowMinIterations || bundle.Iterations > escrowMaxIterations {
+		return nil, fmt.Errorf("escrow bundle iterations %d outside accepted range [%d, %d]", bundle.Iterations, escrowMinIterations, escrowMaxIterations)
 	}
 	if passphrase == "" {
 		return nil, errors.New("passphrase cannot be empty")

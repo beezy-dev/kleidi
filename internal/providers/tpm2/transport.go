@@ -11,6 +11,7 @@ import (
 	"github.com/google/go-tpm/tpm2/transport/linuxtpm"
 	"github.com/google/go-tpm/tpm2/transport/linuxudstpm"
 	"github.com/google/go-tpm/tpm2/transport/tcp"
+	"go.uber.org/zap"
 )
 
 // OpenTransport opens a pure-Go TPM 2.0 transport connection.
@@ -26,16 +27,23 @@ func OpenTransport(device string) (transport.TPMCloser, error) {
 
 	switch {
 	case strings.HasPrefix(target, "unix://"):
+		warnEmulator(target)
 		sockPath := strings.TrimPrefix(target, "unix://")
 		return linuxudstpm.Open(sockPath)
 	case strings.HasPrefix(target, "swtpm+unix://"):
+		warnEmulator(target)
 		sockPath := strings.TrimPrefix(target, "swtpm+unix://")
 		return linuxudstpm.Open(sockPath)
 	case strings.HasPrefix(target, "tcp://"), strings.HasPrefix(target, "swtpm+tcp://"):
+		warnEmulator(target)
 		return openTCPTransport(target)
 	default:
 		return linuxtpm.Open(target)
 	}
+}
+
+func warnEmulator(target string) {
+	zap.L().Warn("Using a TPM emulator transport; this must not be used in production", zap.String("device", target))
 }
 
 func openTCPTransport(raw string) (transport.TPMCloser, error) {

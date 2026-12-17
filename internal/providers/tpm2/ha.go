@@ -3,11 +3,8 @@ package tpm2provider
 import (
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/google/go-tpm/tpm2"
 	"github.com/google/go-tpm/tpm2/transport"
@@ -254,11 +251,16 @@ func persistImportedRecord(keyDir string, rec *SealedKeyRecord) error {
 	if err != nil {
 		return err
 	}
-	if err := SaveKeyRecord(keyDir, rec); err != nil {
-		return err
+	for _, r := range existing {
+		if r.KeyID == rec.KeyID {
+			return fmt.Errorf("key %q already exists in %q; refusing to overwrite", rec.KeyID, keyDir)
+		}
 	}
 	currentActive, err := LoadActiveKeyID(keyDir)
 	if err != nil {
+		return err
+	}
+	if err := SaveKeyRecord(keyDir, rec); err != nil {
 		return err
 	}
 	highest := 0
@@ -267,8 +269,13 @@ func persistImportedRecord(keyDir string, rec *SealedKeyRecord) error {
 			highest = r.Version
 		}
 	}
-	if currentActive == "" || rec.Version >= highest {
-		return SaveActiveKeyID(keyDir, rec.KeyID)
+	// Only a strictly newer version takes over as active; equal versions from
+	// independently rotated nodes must never silently displace the current key.
+	if currentActive == "" || rec.Version > highest {
+		if err := SaveActiveKeyID(keyDir, rec.KeyID); err != nil {
+			_ = RemoveKeyRecord(keyDir, rec.KeyID)
+			return err
+		}
 	}
 	return nil
 }
@@ -294,29 +301,4 @@ func findTargetRecord(cfg *Config, records []*SealedKeyRecord, keyID string) (*S
 		}
 	}
 	return nil, fmt.Errorf("keyID %q not found in %q", targetID, cfg.KeyDir)
-}
-
-// WriteJSONFile writes any HA/escrow bundle to path with mode 0600.
-func WriteJSONFile(path string, v any) error {
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	cleanPath := filepath.Clean(path)
-	return os.WriteFile(cleanPath, data, 0o600) // #nosec G304 -- operator-supplied output file path
-}
-
-// ReadJSONFile reads a JSON bundle from path into target.
-func ReadJSONFile[T any](path string) (*T, error) {
-	cleanPath := filepath.Clean(path)
-	data, err := os.ReadFile(cleanPath) // #nosec G304 -- operator-supplied input file path
-	if err != nil {
-		return nil, err
-	}
-	var out T
-	if err := json.Unmarshal(data, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
 }
