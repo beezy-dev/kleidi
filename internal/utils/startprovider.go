@@ -11,6 +11,7 @@ import (
 	"github.com/beezy-dev/kleidi/internal/core"
 	"github.com/beezy-dev/kleidi/internal/observability"
 	"github.com/beezy-dev/kleidi/internal/providers"
+	tpm2provider "github.com/beezy-dev/kleidi/internal/providers/tpm2"
 	"github.com/beezy-dev/kleidi/internal/server/kmsv2"
 	"go.uber.org/zap"
 )
@@ -37,8 +38,8 @@ func BuildProvider(ctx context.Context, provider, configFile string) (core.Provi
 		return providers.NewPKCS11RemoteService(configFile, "kleidi-kms-plugin")
 	case "hvault":
 		return providers.NewVaultClientRemoteService(ctx, configFile)
-	case "tpm":
-		return nil, fmt.Errorf("provider %q is not yet implemented (scheduled for v2 Phase 2)", provider)
+	case "tpm", "tpm2":
+		return tpm2provider.NewService(ctx, configFile)
 	default:
 		return nil, fmt.Errorf("unsupported provider %q", provider)
 	}

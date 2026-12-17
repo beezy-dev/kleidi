@@ -59,7 +59,7 @@ func TestValidateListenAddr(t *testing.T) {
 }
 
 func TestValidateProvider(t *testing.T) {
-	for _, valid := range []string{"hvault", "softhsm", "tpm"} {
+	for _, valid := range []string{"hvault", "softhsm", "tpm", "tpm2"} {
 		t.Run("valid_"+valid, func(t *testing.T) {
 			got, err := ValidateProvider(valid)
 			if err != nil {

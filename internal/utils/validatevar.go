@@ -41,7 +41,7 @@ func ValidateListenAddr(listenAddr string) (string, error) {
 
 func ValidateProvider(providerService string) (string, error) {
 
-	providerServices := []string{"hvault", "softhsm", "tpm"}
+	providerServices := []string{"hvault", "softhsm", "tpm", "tpm2"}
 	if !slices.Contains(providerServices, providerService) {
 		return providerService, fmt.Errorf("/!\\ flag -provider is not supported. Only %v are valid options", providerServices)
 	}
