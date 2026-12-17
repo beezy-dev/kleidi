@@ -27,6 +27,7 @@ const (
 	defaultRequestTimeout                  = 10 * time.Second
 	defaultSocketCheckInterval             = 10 * time.Second
 	shutdownGracePeriod                    = 5 * time.Second
+	maxStandaloneGRPCMsgBytes              = 24 * 1024 * 1024 // 24 MiB (covers 16 MiB plaintext + ciphertext/envelope overhead)
 
 	// ModeKMSv2 serves only the Kubernetes KMSv2 gRPC service (default).
 	ModeKMSv2 = "kmsv2"
@@ -203,7 +204,16 @@ func (s *Server) Run(ctx context.Context) error {
 		defer func() { _ = os.Remove(s.cfg.Address) }()
 	}
 
-	grpcSrv := grpc.NewServer(grpc.StatsHandler(observability.NewGRPCServerHandler()))
+	grpcOpts := []grpc.ServerOption{
+		grpc.StatsHandler(observability.NewGRPCServerHandler()),
+	}
+	if s.cfg.Mode == ModeStandalone || s.cfg.Mode == ModeBoth {
+		grpcOpts = append(grpcOpts,
+			grpc.MaxRecvMsgSize(maxStandaloneGRPCMsgBytes),
+			grpc.MaxSendMsgSize(maxStandaloneGRPCMsgBytes),
+		)
+	}
+	grpcSrv := grpc.NewServer(grpcOpts...)
 	if s.cfg.Mode == ModeKMSv2 || s.cfg.Mode == ModeBoth {
 		kmsapi.RegisterKeyManagementServiceServer(grpcSrv, s)
 	}

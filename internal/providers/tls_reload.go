@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"go.uber.org/zap"
@@ -27,6 +28,7 @@ type ReloadableClientCert struct {
 type fileVersion struct {
 	modTime time.Time
 	size    int64
+	ino     uint64
 }
 
 func readFileVersion(path string) (fileVersion, error) {
@@ -34,10 +36,14 @@ func readFileVersion(path string) (fileVersion, error) {
 	if err != nil {
 		return fileVersion{}, err
 	}
-	return fileVersion{
+	v := fileVersion{
 		modTime: info.ModTime(),
 		size:    info.Size(),
-	}, nil
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st != nil {
+		v.ino = st.Ino
+	}
+	return v, nil
 }
 
 // NewReloadableClientCert validates and loads the initial TLS client keypair from disk.

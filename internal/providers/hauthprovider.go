@@ -41,6 +41,9 @@ func (a *appRoleAuth) Login(ctx context.Context, client *hvaultapi.Client) (*hva
 	if err != nil {
 		return nil, fmt.Errorf("resolve Vault AppRole secret_id: %w", err)
 	}
+	if secretID == "" && (strings.TrimSpace(a.cfg.AppRoleSecretFile) != "" || strings.TrimSpace(a.cfg.AppRoleSecretEnv) != "") {
+		return nil, errors.New("Vault AppRole secret_id is configured but empty")
+	}
 
 	payload := map[string]any{
 		"role_id": roleID,

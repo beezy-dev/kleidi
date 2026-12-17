@@ -23,9 +23,11 @@ import (
 
 const (
 	// EnvelopeVersion identifies JSON envelopes emitted and consumed by `kleidi encrypt`/`decrypt`.
-	EnvelopeVersion     = "kleidi.crypto.v1"
-	maxCryptoInputBytes = 16 * 1024 * 1024 // 16 MiB
-	defaultCLITimeout   = 15 * time.Second
+	EnvelopeVersion        = "kleidi.crypto.v1"
+	maxCryptoInputBytes    = 16 * 1024 * 1024 // 16 MiB plaintext input
+	maxCryptoEnvelopeBytes = 32 * 1024 * 1024 // 32 MiB JSON envelope (covers 16 MiB plaintext even with Vault base64 ciphertext)
+	maxCryptoGRPCMsgBytes  = 24 * 1024 * 1024 // 24 MiB gRPC message size limit
+	defaultCLITimeout      = 15 * time.Second
 )
 
 // Envelope is the portable JSON format produced by `kleidi encrypt` and read by `kleidi decrypt`.
@@ -143,6 +145,10 @@ func openCryptoBackend(ctx context.Context, sockFlag, providerFlag, configFlag s
 		conn, err := grpc.NewClient(
 			"unix://"+addr,
 			grpc.WithTransportCredentials(insecure.NewCredentials()),
+			grpc.WithDefaultCallOptions(
+				grpc.MaxCallRecvMsgSize(maxCryptoGRPCMsgBytes),
+				grpc.MaxCallSendMsgSize(maxCryptoGRPCMsgBytes),
+			),
 			grpc.WithContextDialer(func(dctx context.Context, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(dctx, "unix", addr)
 			}),
@@ -193,8 +199,14 @@ func runEncryptCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected positional arguments: %v (use -in to specify an input file)", fs.Args())
+	}
+	if *timeout <= 0 {
+		return errors.New("-timeout must be positive")
+	}
 
-	plaintext, err := readBoundedInput(*inPath, stdin)
+	plaintext, err := readBoundedInput(*inPath, stdin, maxCryptoInputBytes)
 	if err != nil {
 		return err
 	}
@@ -251,8 +263,14 @@ func runDecryptCmd(args []string, stdin io.Reader, stdout io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected positional arguments: %v (use -in to specify an input file)", fs.Args())
+	}
+	if *timeout <= 0 {
+		return errors.New("-timeout must be positive")
+	}
 
-	raw, err := readBoundedInput(*inPath, stdin)
+	raw, err := readBoundedInput(*inPath, stdin, maxCryptoEnvelopeBytes)
 	if err != nil {
 		return err
 	}
@@ -313,6 +331,12 @@ func runStatusCmd(args []string, stdout io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected positional arguments: %v", fs.Args())
+	}
+	if *timeout <= 0 {
+		return errors.New("-timeout must be positive")
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
@@ -338,27 +362,30 @@ func runStatusCmd(args []string, stdout io.Writer) error {
 	return nil
 }
 
-func readBoundedInput(path string, stdin io.Reader) ([]byte, error) {
+func readBoundedInput(path string, stdin io.Reader, maxBytes int64) ([]byte, error) {
+	var r io.Reader
+	label := "input"
 	if path == "" || path == "-" {
-		data, err := io.ReadAll(io.LimitReader(stdin, maxCryptoInputBytes+1))
+		r = stdin
+	} else {
+		clean := filepath.Clean(path)
+		f, err := os.Open(clean) // #nosec G304 -- operator-supplied CLI input file path
 		if err != nil {
 			return nil, err
 		}
-		if len(data) > maxCryptoInputBytes {
-			return nil, fmt.Errorf("input exceeds maximum allowed size of %d bytes", maxCryptoInputBytes)
-		}
-		return data, nil
+		defer func() { _ = f.Close() }()
+		r = f
+		label = fmt.Sprintf("input file %q", clean)
 	}
 
-	clean := filepath.Clean(path)
-	info, err := os.Stat(clean)
+	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if info.Size() > maxCryptoInputBytes {
-		return nil, fmt.Errorf("input file %q exceeds maximum allowed size of %d bytes", clean, maxCryptoInputBytes)
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%s exceeds maximum allowed size of %d bytes", label, maxBytes)
 	}
-	return os.ReadFile(clean) // #nosec G304 -- operator-supplied CLI input file path
+	return data, nil
 }
 
 func writeOutput(path string, stdout io.Writer, data []byte) error {
@@ -389,6 +416,10 @@ func writeOutput(path string, stdout io.Writer, data []byte) error {
 		return err
 	}
 	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
 		return err
 	}

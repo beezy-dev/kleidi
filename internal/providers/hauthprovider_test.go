@@ -162,4 +162,28 @@ func TestAppRoleAuthLoginModes(t *testing.T) {
 	if _, err := client.Auth().Login(context.Background(), emptyAuth); err == nil {
 		t.Fatal("expected error when role_id is missing")
 	}
+
+	// 4. Explicitly configured secret_id file or env that is empty returns error
+	emptySecretFile := filepath.Join(dir, "empty_secret")
+	if err := os.WriteFile(emptySecretFile, []byte("   \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	emptySecFileAuth, _ := createAuthMethod(authConfig{
+		Method:            "approle",
+		AppRoleRoleFile:   roleFile,
+		AppRoleSecretFile: emptySecretFile,
+	})
+	if _, err := client.Auth().Login(context.Background(), emptySecFileAuth); err == nil {
+		t.Fatal("expected error when configured secret_id file is empty")
+	}
+
+	t.Setenv("TEST_EMPTY_SECRET_ID", "")
+	emptySecEnvAuth, _ := createAuthMethod(authConfig{
+		Method:           "approle",
+		AppRoleRoleFile:  roleFile,
+		AppRoleSecretEnv: "TEST_EMPTY_SECRET_ID",
+	})
+	if _, err := client.Auth().Login(context.Background(), emptySecEnvAuth); err == nil {
+		t.Fatal("expected error when configured secret_id env var is empty")
+	}
 }

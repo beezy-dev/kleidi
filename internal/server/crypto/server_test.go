@@ -126,4 +126,15 @@ func TestCryptoServerDegradedValidationAndTimeout(t *testing.T) {
 	if _, err := srv.Encrypt(context.Background(), &cryptov1.EncryptRequest{Plaintext: []byte("slow")}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected DeadlineExceeded on slow provider, got %v", err)
 	}
+
+	nilSrv := NewServer(nil, time.Second, nil)
+	if _, err := nilSrv.Status(context.Background(), &cryptov1.StatusRequest{}); status.Code(err) != codes.Internal {
+		t.Fatalf("expected codes.Internal for nil provider on Status, got %v", err)
+	}
+	if _, err := nilSrv.Encrypt(context.Background(), &cryptov1.EncryptRequest{}); status.Code(err) != codes.Internal {
+		t.Fatalf("expected codes.Internal for nil provider on Encrypt, got %v", err)
+	}
+	if _, err := nilSrv.Decrypt(context.Background(), &cryptov1.DecryptRequest{Ciphertext: []byte("a"), KeyId: "k"}); status.Code(err) != codes.Internal {
+		t.Fatalf("expected codes.Internal for nil provider on Decrypt, got %v", err)
+	}
 }

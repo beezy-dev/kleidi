@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"time"
 
 	cryptov1 "github.com/beezy-dev/kleidi/v2/api/crypto/v1"
@@ -37,7 +36,7 @@ func NewServer(provider core.Provider, requestTimeout time.Duration, metrics *ob
 // unhealthy backends via Healthz="nok" with a nil RPC error so callers can inspect fields.
 func (s *Server) Status(ctx context.Context, _ *cryptov1.StatusRequest) (*cryptov1.StatusResponse, error) {
 	if s.provider == nil {
-		return nil, errors.New("provider cannot be nil")
+		return nil, status.Error(codes.Internal, "provider cannot be nil")
 	}
 
 	opCtx, cancel := s.withTimeout(ctx)
@@ -59,15 +58,16 @@ func (s *Server) Status(ctx context.Context, _ *cryptov1.StatusRequest) (*crypto
 	if resp == nil {
 		return nil, err
 	}
+	healthz := resp.Healthz
 	if err != nil {
 		zap.L().Error("CryptoService status check failed", zap.String("provider", name), zap.Error(err))
-		if resp.Healthz == "" || resp.Healthz == "ok" {
-			resp.Healthz = "nok"
+		if healthz == "" || healthz == "ok" {
+			healthz = "nok"
 		}
 	}
 	return &cryptov1.StatusResponse{
 		Version:  resp.Version,
-		Healthz:  resp.Healthz,
+		Healthz:  healthz,
 		KeyId:    resp.KeyID,
 		Provider: name,
 	}, nil
@@ -76,7 +76,7 @@ func (s *Server) Status(ctx context.Context, _ *cryptov1.StatusRequest) (*crypto
 // Encrypt seals req.Plaintext using the provider's active key.
 func (s *Server) Encrypt(ctx context.Context, req *cryptov1.EncryptRequest) (*cryptov1.EncryptResponse, error) {
 	if s.provider == nil {
-		return nil, errors.New("provider cannot be nil")
+		return nil, status.Error(codes.Internal, "provider cannot be nil")
 	}
 
 	uid := req.GetUid()
@@ -107,7 +107,7 @@ func (s *Server) Encrypt(ctx context.Context, req *cryptov1.EncryptRequest) (*cr
 // Decrypt unseals req.Ciphertext using req.KeyId and req.Annotations.
 func (s *Server) Decrypt(ctx context.Context, req *cryptov1.DecryptRequest) (*cryptov1.DecryptResponse, error) {
 	if s.provider == nil {
-		return nil, errors.New("provider cannot be nil")
+		return nil, status.Error(codes.Internal, "provider cannot be nil")
 	}
 	if len(req.GetCiphertext()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "ciphertext cannot be empty")

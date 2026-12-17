@@ -18,7 +18,7 @@ The `-mode` flag controls which gRPC services Kleidi registers on the Unix domai
 
 ## `kleidi.crypto.v1.CryptoService` gRPC API
 
-- `Status(StatusRequest) returns (StatusResponse)`: returns `version`, `healthz` (`"ok"` or `"nok"`), `key_id`, and active `provider` name (`tpm2`, `hvault`, `pkcs11`). Unhealthy backends return `healthz="nok"` with a nil RPC error so callers can inspect status details.
+- `Status(StatusRequest) returns (StatusResponse)`: returns provider protocol `version` (`"v2"`), `healthz` (`"ok"` or `"nok"`), `key_id`, and active `provider` name (`tpm2`, `hvault`, `pkcs11`). Unhealthy backends return `healthz="nok"` with a nil RPC error so callers can inspect status details.
 - `Encrypt(EncryptRequest) returns (EncryptResponse)`: seals arbitrary binary `plaintext` using the active key and returns `ciphertext`, `key_id`, and provider `annotations`.
 - `Decrypt(DecryptRequest) returns (DecryptResponse)`: validates `ciphertext` and `key_id` and unseals using the corresponding historical or active key.
 

@@ -181,3 +181,61 @@ func TestReloadableClientCertLiveMTLSAndFallback(t *testing.T) {
 		t.Fatalf("expected cached cert fallback on transient corrupt write, got err=%v pair=%v", err, fallbackPair)
 	}
 }
+
+func TestReloadableClientCertAtomicRenameSameMtimeAndSize(t *testing.T) {
+	dir := t.TempDir()
+	_, _, caCert, caKey := generateTestCert(t, "test-ca", nil, nil)
+	c1PEM, c1KeyPEM, _, _ := generateTestCert(t, "kleidi-node-1", caCert, caKey)
+	c2PEM, c2KeyPEM, _, _ := generateTestCert(t, "kleidi-node-2", caCert, caKey)
+
+	certPath := filepath.Join(dir, "client.crt")
+	keyPath := filepath.Join(dir, "client.key")
+	fixedTime := time.Now().Truncate(time.Second)
+
+	if err := os.WriteFile(certPath, c1PEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, c1KeyPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(certPath, fixedTime, fixedTime)
+	_ = os.Chtimes(keyPath, fixedTime, fixedTime)
+
+	reloader, err := NewReloadableClientCert(certPath, keyPath)
+	if err != nil {
+		t.Fatalf("NewReloadableClientCert failed: %v", err)
+	}
+
+	// Atomically swap in new files with the exact same mtime.
+	tmpCert := filepath.Join(dir, "client.crt.new")
+	tmpKey := filepath.Join(dir, "client.key.new")
+	if err := os.WriteFile(tmpCert, c2PEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tmpKey, c2KeyPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(tmpCert, fixedTime, fixedTime)
+	_ = os.Chtimes(tmpKey, fixedTime, fixedTime)
+	if err := os.Rename(tmpCert, certPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmpKey, keyPath); err != nil {
+		t.Fatal(err)
+	}
+
+	if !reloader.HasChanged() {
+		t.Fatal("expected HasChanged=true after atomic rename with identical mtime")
+	}
+	loaded, err := reloader.GetClientCertificate(&tls.CertificateRequestInfo{})
+	if err != nil {
+		t.Fatalf("GetClientCertificate failed: %v", err)
+	}
+	leaf, err := x509.ParseCertificate(loaded.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if leaf.Subject.CommonName != "kleidi-node-2" {
+		t.Fatalf("expected rotated CN kleidi-node-2, got %q", leaf.Subject.CommonName)
+	}
+}
