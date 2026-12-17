@@ -325,11 +325,11 @@ deploy/
 - Added the standalone Linux gRPC API ([api/crypto/v1/crypto.proto](api/crypto/v1/crypto.proto), `kleidi.crypto.v1.CryptoService`), [internal/server/crypto/server.go](internal/server/crypto/server.go), selectable daemon modes (`-mode=kmsv2|standalone|both`), and CLI subcommands (`status`, `encrypt`, `decrypt` in [internal/utils/crypto_cmd.go](internal/utils/crypto_cmd.go)) supporting daemon Unix socket and direct provider modes across `tpm2`, `hvault`, and `softhsm`.
 - Added Vault dynamic TLS client certificate reload ([internal/providers/tls_reload.go](internal/providers/tls_reload.go), `GetClientCertificate` + idle connection closing) and optional AppRole auth (`"authmethod": "approle"` in [internal/providers/hauthprovider.go](internal/providers/hauthprovider.go)).
 - Bumped `go.mod` module path to `github.com/beezy-dev/kleidi/v2`, added [docs/standalone.md](docs/standalone.md), [docs/migration-v2.md](docs/migration-v2.md), and [configuration/kleidi/vault-approle-config.json](configuration/kleidi/vault-approle-config.json), and updated [scripts/generate-notice.sh](scripts/generate-notice.sh).
-- **QA Gate:** Full 8-phase E2E QA (`make qa`), `CGO_ENABLED=0` & `-race` tests, `gosec` (`Issues: 0`), `grype`, Kubernetes `v1.37.0` KMSv2 regression, standalone Linux CLI/daemon, Vault AppRole & live mTLS cert rotation all pass cleanly.
+- Added Kubernetes packaging for `v2.0`: Helm v3 chart ([deploy/charts/kleidi/](deploy/charts/kleidi/)) supporting `daemonset` and `staticPod` profiles with strict JSON schema & cold-boot `configMap`/`secret` guards, modular Kustomize v5 base & 9 overlays ([deploy/kustomize/](deploy/kustomize/)), automated manifest verification ([scripts/qa/test-k8s-manifests.sh](scripts/qa/test-k8s-manifests.sh) / `make test-k8s`), OCI chart publishing in [.github/workflows/release.yml](.github/workflows/release.yml), and [docs/kubernetes.md](docs/kubernetes.md).
+- **QA Gate:** Full 8-phase E2E QA (`make qa`), Helm & Kustomize matrix validation (`make test-k8s`), `CGO_ENABLED=0` & `-race` tests, `gosec` (`Issues: 0`), `grype`, Kubernetes `v1.37.0` KMSv2 regression, standalone Linux CLI/daemon, Vault AppRole & live mTLS cert rotation all pass cleanly.
 
 #### Phase 5 — Ecosystem Extensions (`v2.1+`, future)
 - Cloud KMS backends (AWS KMS, Azure Key Vault, GCP KMS) and Delinea integration.
-- Helm chart / Kustomize overlays for Static Pod vs. DaemonSet operational profiles.
 - Evaluate SoftHSM/Vault deprecation or default-backend promotion based on Phase 2 evaluation outcomes and community adoption.
 
 ---

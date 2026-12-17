@@ -1,0 +1,28 @@
+Kleidi {{ .Chart.AppVersion }} has been rendered with:
+  deploymentMode: {{ .Values.deploymentMode }}
+  provider:       {{ .Values.provider }}
+  mode:           {{ .Values.mode }}
+  image:          {{ .Values.image.repository }}:{{ include "kleidi.imageTag" . }}
+  socket:         unix://{{ .Values.socket.dir }}/{{ .Values.socket.fileName }} (mode {{ .Values.socket.mode }})
+
+Host prerequisites (Kubernetes fsGroup does not recursively re-own hostPath volumes):
+  sudo install -d -m 0750 -o 65532 -g 65532 {{ .Values.socket.dir }}
+{{- if eq .Values.provider "tpm2" }}
+  sudo install -d -m 0750 -o 65532 -g 65532 {{ .Values.tpm2.hostStateDir }}
+  Verify /dev/tpmrm0 permissions match tssGroupId ({{ .Values.tpm2.tssGroupId }}) and containerd/CRI-O device cgroup policy (see docs/tpm2.md).
+{{- else if eq .Values.provider "softhsm" }}
+  sudo install -d -m 0750 -o 65532 -g 65532 {{ .Values.softhsm.hostTokensDir }}
+{{- end }}
+
+{{- if eq .Values.deploymentMode "staticPod" }}
+
+Static Pod cold-boot installation:
+  Place the rendered Pod manifest in /etc/kubernetes/manifests/ on each control-plane node and ensure {{ .Values.config.hostPath }} is owned by root:65532 (0640).
+{{- else }}
+
+DaemonSet verification:
+  kubectl -n {{ .Release.Namespace }} rollout status ds/{{ include "kleidi.fullname" . }}
+{{- end }}
+
+Configure kube-apiserver --encryption-provider-config with KMSv2 endpoint:
+  unix://{{ .Values.socket.dir }}/{{ .Values.socket.fileName }}

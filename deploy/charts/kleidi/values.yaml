@@ -1,0 +1,166 @@
+# Default values for kleidi.
+# Operational profile:
+# - "daemonset": Kubernetes DaemonSet + ServiceAccount (+ ConfigMap/Secret) for existing clusters.
+# - "staticPod": Standalone v1/Pod rendered via `helm template` for /etc/kubernetes/manifests/.
+deploymentMode: "daemonset"
+
+# Cryptographic backend: "tpm2" (default, pure Go), "hvault", or "softhsm"
+provider: "tpm2"
+
+# Server API mode: "kmsv2" (default), "standalone", or "both"
+mode: "kmsv2"
+
+debugMode: false
+
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: ghcr.io/beezy-dev/kleidi-kms-plugin
+  # Leave empty to automatically resolve pure-v<appVersion> (tpm2/hvault) or hsm-v<appVersion> (softhsm).
+  tag: ""
+  pullPolicy: IfNotPresent
+
+initImage:
+  repository: ghcr.io/beezy-dev/kleidi-kms-init
+  # Leave empty to automatically resolve hsm-v<appVersion>.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+hostNetwork: true
+priorityClassName: system-cluster-critical
+
+nodeSelector:
+  node-role.kubernetes.io/control-plane: ""
+
+tolerations:
+  - key: node-role.kubernetes.io/control-plane
+    operator: Exists
+    effect: NoSchedule
+  - key: node-role.kubernetes.io/master
+    operator: Exists
+    effect: NoSchedule
+
+affinity: {}
+
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 1
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 300m
+    memory: 256Mi
+
+socket:
+  dir: /tmp/kleidi
+  fileName: kleidi-kms-plugin.socket
+  # Must be "0600" or "0660"
+  mode: "0600"
+
+metrics:
+  enabled: true
+  bindAddress: "127.0.0.1"
+  port: 9090
+  service:
+    enabled: false
+    annotations: {}
+  serviceMonitor:
+    enabled: false
+    interval: "30s"
+    scrapeTimeout: "10s"
+    labels: {}
+
+config:
+  # "auto" resolves to:
+  # - hostPath when deploymentMode == "staticPod"
+  # - secret when deploymentMode == "daemonset" && provider == "softhsm"
+  # - configMap when deploymentMode == "daemonset" && provider in ["tpm2", "hvault"]
+  source: "auto"
+  hostPath: /opt/kleidi/config.json
+  existingConfigMap: ""
+  existingSecret: ""
+  mountPath: /opt/kleidi/config.json
+
+tpm2:
+  device: /dev/tpmrm0
+  keyDir: /var/lib/kleidi/tpm2/keys
+  hostStateDir: /var/lib/kleidi/tpm2
+  srkHandle: "0x81000001"
+  authValueEnv: ""
+  authValueFile: ""
+  autoInit: true
+  pcrPolicy:
+    enabled: false
+    bank: sha256
+    pcrs:
+      - 7
+  # Match host `getent group tss` GID when /dev/tpmrm0 is owned by root:tss (0660).
+  tssGroupId: 987
+  hostDevice:
+    enabled: true
+  privileged: false
+  # Optional Kubernetes device plugin / CDI resource name (e.g., "smarter-devices/tpmrm0")
+  devicePluginResource: ""
+
+vault:
+  address: "https://127.0.0.1:8200"
+  namespace: ""
+  transitKey: "kleidi"
+  transitPath: "transit"
+  # "cert", "approle", or "k8s"
+  authMethod: "cert"
+  # Leave empty to auto-default based on authMethod ("cert", "approle", or "kubernetes")
+  authPath: ""
+  vaultRole: "kleidi"
+  caCert: "/etc/kleidi/tls/ca.crt"
+  tls:
+    mountPath: /etc/kleidi/tls
+    hostPath: /etc/kleidi/tls
+    existingSecret: ""
+  approle:
+    mountPath: /etc/kleidi/vault
+    hostPath: /etc/kleidi/vault
+    existingSecret: ""
+    roleIdFile: /etc/kleidi/vault/role_id
+    secretIdFile: /etc/kleidi/vault/secret_id
+
+softhsm:
+  tokenLabel: "kleidi-kms-plugin"
+  pin: "change-me"
+  path: "/usr/lib/softhsm/libsofthsm2.so"
+  activeKeyLabel: "kleidi-kms-plugin"
+  keyLabels:
+    - "kleidi-kms-plugin"
+  hostTokensDir: "/var/lib/softhsm/tokens"
+
+extraArgs: []
+extraEnv: []
+extraVolumes: []
+extraVolumeMounts: []

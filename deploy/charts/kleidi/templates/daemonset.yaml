@@ -1,0 +1,28 @@
+{{- if eq .Values.deploymentMode "daemonset" -}}
+{{- $cfgSrc := include "kleidi.configSource" . -}}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "kleidi.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kleidi.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "kleidi.selectorLabels" . | nindent 6 }}
+  {{- with .Values.updateStrategy }}
+  updateStrategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "kleidi.labels" . | nindent 8 }}
+      {{- if or (and (eq $cfgSrc "configMap") (not .Values.config.existingConfigMap)) (and (eq $cfgSrc "secret") (not .Values.config.existingSecret)) }}
+      annotations:
+        checksum/config: {{ include "kleidi.configJSON" . | sha256sum }}
+      {{- end }}
+    spec:
+      {{- include "kleidi.podSpec" . | nindent 6 }}
+{{- end -}}

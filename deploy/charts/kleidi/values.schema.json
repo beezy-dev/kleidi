@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "Kleidi Helm Values Schema",
+  "type": "object",
+  "properties": {
+    "deploymentMode": {
+      "type": "string",
+      "enum": ["daemonset", "staticPod"]
+    },
+    "provider": {
+      "type": "string",
+      "enum": ["tpm2", "hvault", "softhsm"]
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["kmsv2", "standalone", "both"]
+    },
+    "debugMode": {
+      "type": "boolean"
+    },
+    "hostNetwork": {
+      "type": "boolean"
+    },
+    "socket": {
+      "type": "object",
+      "properties": {
+        "dir": { "type": "string", "minLength": 1 },
+        "fileName": { "type": "string", "minLength": 1 },
+        "mode": {
+          "type": "string",
+          "enum": ["0600", "0660"]
+        }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "bindAddress": { "type": "string" },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      }
+    },
+    "config": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": ["auto", "hostPath", "configMap", "secret"]
+        },
+        "hostPath": { "type": "string", "minLength": 1 },
+        "existingConfigMap": { "type": "string" },
+        "existingSecret": { "type": "string" },
+        "mountPath": { "type": "string", "minLength": 1 }
+      }
+    },
+    "vault": {
+      "type": "object",
+      "properties": {
+        "authMethod": {
+          "type": "string",
+          "enum": ["cert", "approle", "k8s"]
+        }
+      }
+    },
+    "tpm2": {
+      "type": "object",
+      "properties": {
+        "tssGroupId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "privileged": { "type": "boolean" },
+        "autoInit": { "type": "boolean" }
+      }
+    }
+  }
+}

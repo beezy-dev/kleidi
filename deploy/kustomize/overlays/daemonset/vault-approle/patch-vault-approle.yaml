@@ -1,0 +1,26 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kleidi-kms-plugin
+  namespace: kube-system
+spec:
+  template:
+    spec:
+      containers:
+        - name: kleidi-kms-plugin
+          volumeMounts:
+            - name: kleidi-tls
+              mountPath: /etc/kleidi/tls
+              readOnly: true
+            - name: kleidi-vault
+              mountPath: /etc/kleidi/vault
+              readOnly: true
+      volumes:
+        - name: kleidi-tls
+          secret:
+            secretName: kleidi-vault-tls
+            defaultMode: 0440
+        - name: kleidi-vault
+          secret:
+            secretName: kleidi-vault-approle
+            defaultMode: 0440

@@ -1,0 +1,30 @@
+# NOTE: Under containerd/CRI-O, a hostPath CharDevice mount does NOT automatically add
+# /dev/tpmrm0 to the container's OCI device cgroup allowlist. For real /dev/tpmrm0 hardware,
+# either run Kleidi natively under systemd (recommended), expose /dev/tpmrm0 via a Kubernetes
+# TPM Device Plugin / CDI, or enable privileged mode if permitted by your cluster policy.
+# Match supplementalGroups to your host's `getent group tss` GID when /dev/tpmrm0 is root:tss (0660).
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kleidi-kms-plugin
+  namespace: kube-system
+spec:
+  securityContext:
+    supplementalGroups:
+      - 987
+  containers:
+    - name: kleidi-kms-plugin
+      volumeMounts:
+        - name: tpmrm0
+          mountPath: /dev/tpmrm0
+        - name: tpm2-state
+          mountPath: /var/lib/kleidi/tpm2
+  volumes:
+    - name: tpmrm0
+      hostPath:
+        path: /dev/tpmrm0
+        type: CharDevice
+    - name: tpm2-state
+      hostPath:
+        path: /var/lib/kleidi/tpm2
+        type: DirectoryOrCreate
