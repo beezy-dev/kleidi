@@ -27,6 +27,7 @@ RUN apt-get update && \
     test -n "$SOFTHSM_LIB" && \
     ln -sf "$SOFTHSM_LIB" /usr/lib64/softhsm/libsofthsm.so && \
     test -r /usr/lib64/softhsm/libsofthsm.so && \
+    chmod 0755 /etc/softhsm /var/lib/softhsm && \
     chmod 0644 /etc/softhsm/softhsm2.conf
 
 LABEL org.opencontainers.image.source="https://github.com/beezy-dev/kleidi" \
@@ -39,5 +40,6 @@ LABEL org.opencontainers.image.source="https://github.com/beezy-dev/kleidi" \
 COPY --from=build /out/kleidi-kms-plugin /kleidi-kms-plugin
 COPY --chmod=0755 deploy/systemd/init-softhsm.sh /usr/local/bin/init-softhsm.sh
 
+ENV SOFTHSM2_CONF=/etc/softhsm/softhsm2.conf
 USER 65532:65532
 ENTRYPOINT ["/kleidi-kms-plugin"]
