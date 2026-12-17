@@ -1,7 +1,7 @@
 # Kleidi v2 Architecture, KMSv2 Compliance Audit & Implementation Plan
 
 > **Status:** 2-Part Delivery Plan — Part 1 (`v1.3.0` hardening — **Completed** @ tag `v1.3.0` / `f10d7ef`, maintenance branch `release-1.3`) & Part 2 (`v2.0` architecture — **Active** on branch `dev/v2`)  
-> **Repository Baseline:** Audit baseline `58b279c` → Part 1 released at `v1.3.0` (`f10d7ef`; QA evidence in [qa-0682827.md](qa-0682827.md))  
+> **Repository Baseline:** Audit baseline `58b279c` → Part 1 released at `v1.3.0` (`f10d7ef`; QA evidence in [docs/qa/qa-0682827.md](docs/qa/qa-0682827.md))  
 > **Companion Document:** [# Kleidi Deployment Strategy Analysis.md](%23%20Kleidi%20Deployment%20Strategy%20Analysis.md)
 
 ---
@@ -274,7 +274,7 @@ deploy/
 
 ### Part 1 — `v1.3.0` Hardening & Maintenance Release (**Completed** @ `f10d7ef`)
 
-- **Delivered:** `feat/v1.3.0-hardening` merged into `main` (`f10d7ef`), annotated tag `v1.3.0` pushed, maintenance branch `release-1.3` created (per [docs/security.md](docs/security.md#L24-L30)), and `vault-v1.3.0` / `hsm-v1.3.0` / `kleidi-kms-init:hsm-v1.3.0` (+ `*-latest`) images pushed to `ghcr.io`. Full E2E QA and `gosec` verification recorded in [qa-0682827.md](qa-0682827.md).
+- **Delivered:** `feat/v1.3.0-hardening` merged into `main` (`f10d7ef`), annotated tag `v1.3.0` pushed, maintenance branch `release-1.3` created (per [docs/security.md](docs/security.md#L24-L30)), and `vault-v1.3.0` / `hsm-v1.3.0` / `kleidi-kms-init:hsm-v1.3.0` (+ `*-latest`) images pushed to `ghcr.io`. Full E2E QA and `gosec` verification recorded in [docs/qa/qa-0682827.md](docs/qa/qa-0682827.md).
 
 #### Tier 1 — Drop-In Code Backports (Completed)
 1. **Fix `LatestKeyID` data race** ([internal/providers/hvault.go](internal/providers/hvault.go)): protected `s.LatestKeyID` with `keyMu sync.RWMutex` (`getLatestKeyID`/`setLatestKeyID`).
@@ -298,14 +298,14 @@ deploy/
 
 - **Branching & Go Module Strategy:** Active on `dev/v2` (branched off `v1.3.0` / `f10d7ef`). Land phased feature branches (`v2/phase-1-core-provider`, `v2/phase-2-tpm2-primary`, `v2/phase-3-systemd-containers`, `v2/phase-4-standalone-linux`) while maintaining `release-1.3` for `v1.3.x` CVE patches. Update `go.mod` to `module github.com/beezy-dev/kleidi/v2` when cutting `v2.0.0`, then merge `dev/v2` → `main`.
 
-#### Phase 1 — Core Provider Abstraction & KMSv2 Resilience (`v2.0-alpha`, `v2/phase-1-core-provider`, ~1–2 weeks)
+#### Phase 1 — Core Provider Abstraction & KMSv2 Resilience (`v2.0-alpha`, `v2/phase-1-core-provider`, **Implemented**)
 - Introduce `core.Provider` interface and refactor [internal/utils/startprovider.go](internal/utils/startprovider.go) (single server runner, consistent socket watchdog, active `-debugmode` wiring, explicit `0600`/`0660` socket permissions).
 - Replace `zap.L().Fatal` inside `hvault` with typed errors and degraded `healthz: "nok"` reporting; move token renewal into a background `LifetimeWatcher` loop; make `Status()` lightweight and non-fatal.
 - Enhance `pkcs11` provider: store/close `crypto11.Context`, implement real HSM health checks in `Status()`, support multi-key label rotation (`Encrypt` with active key, `Decrypt` by `req.KeyID`).
 - Add Prometheus `/metrics` and OpenTelemetry gRPC trace propagation (`otelgrpc`).
 - **QA Gate:** Race-stress unit tests, KMSv2 gRPC contract suite, and `kube-apiserver` + `etcd` E2E encryption + key rotation for both Vault and SoftHSM.
 
-#### Phase 2 — TPM 2.0 First-Class Provider & Vault/HSM Replacement Evaluation (`v2.0-beta`, `v2/phase-2-tpm2-primary`, ~3–4 weeks — **Elevated**)
+#### Phase 2 — TPM 2.0 First-Class Provider & Vault/HSM Replacement Evaluation (`v2.0-beta`, `v2/phase-2-tpm2-primary`, **Implemented**)
 - Implement `internal/providers/tpm2` using Apache-2.0 `github.com/google/go-tpm` (`CGO_ENABLED=0`) against `/dev/tpmrm0` (replacing stubs in [internal/providers/tpm2.go](internal/providers/tpm2.go)):
   - SRK persistence, hardware-backed sealed AES-GCM KEK management, real `Status()` TPM health/readiness check, and versioned key rotation (`Encrypt` active `KeyID`, `Decrypt` by `req.KeyID`).
   - Default non-PCR-brittle policy (`SRK + authValue`) with opt-in Secure Boot PCR 7 / `TPM2_PolicyAuthorize` support (ADR-8).

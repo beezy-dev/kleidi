@@ -16,21 +16,21 @@ The code provides the following:
 
 | Component | Package / Version | Purpose |
 | :--- | :--- | :--- |
-| Go Toolchain | `1.27.5` | Language runtime and standard library |
+| Go Toolchain | `1.27.5` | Language runtime, standard library, and `CGO_ENABLED=0` static builds |
+| Go Module Path | `github.com/beezy-dev/kleidi/v2` | Kleidi v2 module root |
 | Kubernetes KMS | `k8s.io/kms` `v0.37.4` | KMSv2 gRPC service & protobuf API |
-| PKCS#11 / HSM | `github.com/eclipse-keypont/crypto11` `v1.6.8` (migrated from `ThalesIgnite/crypto11`) | PKCS#11 AEAD encryption/decryption |
-| HashiCorp Vault | `github.com/hashicorp/vault/api` `v1.23.0` (`auth/kubernetes` `v0.12.0`, `auth/cert`) | Transit secrets engine & Vault authentication |
-| Logging | `go.uber.org/zap` `v1.28.0` | Structured application logging |
+| Standalone gRPC | `google.golang.org/grpc` `v1.86.0` | `kleidi.crypto.v1.CryptoService` & KMSv2 Unix socket server |
+| TPM 2.0 | `github.com/google/go-tpm` `v0.9.8` | Hardware `/dev/tpmrm0` & `swtpm` primary provider (`CGO_ENABLED=0`) |
+| PKCS#11 / HSM | `github.com/eclipse-keypont/crypto11` `v1.6.8` (migrated from `ThalesIgnite/crypto11`) | PKCS#11 AEAD encryption/decryption (CGO build) |
+| HashiCorp Vault | `github.com/hashicorp/vault/api` `v1.23.0` (`auth/kubernetes` `v0.12.0`, `auth/cert`, `approle`) | Transit secrets engine, dynamic TLS cert reload & Vault auth |
+| Observability | `github.com/prometheus/client_golang` `v1.25.0`, `go.opentelemetry.io/otel` `v1.48.0`, `otelgrpc` `v0.73.0` | `/metrics`, `/healthz`, and W3C trace propagation |
+| Logging | `go.uber.org/zap` `v1.28.0` | Structured application logging (`stderr`) |
 
-Based on a gRPC architecture requirement from the Kubernetes project, kleidi lives close to the API server on the master node(s).   
-kleidi depends on a custom ```initContainer``` to streamline the bootstrap of both SoftHSM and PCKS#11 interface using two volumes:   
-* ```/opt/kleidi/``` to store the ```config.json``` 
-* ```/var/lib(64)/softhsm/``` to set up the HSM token 
+When deployed on Kubernetes control-plane nodes (via hardened Static Pods in [deploy/k8s/](../deploy/k8s/) or host `systemd` via [deploy/systemd/kleidi.service](../deploy/systemd/kleidi.service)), Kleidi exposes the gRPC Unix socket (`/tmp/kleidi/kleidi-kms-plugin.socket` or `/run/kleidi/kleidi-kms-plugin.socket`) alongside provider-specific mounts:
 
-With successful ```initContainer```, the ```kleidi-kms-plugin``` container starts and accesses three volumes:   
-* ```/opt/kleidi/``` to access the ```config.json``` 
-* ```/var/lib(64)/softhsm/``` to access the token 
-* ```/tmp/kleidi``` to create the gRPC socket 
+* **TPM 2.0 (primary pure-Go):** `/dev/tpmrm0` device node, `/opt/kleidi/config.json`, and `/var/lib/kleidi/tpm2/keys`.
+* **HashiCorp Vault (pure-Go):** `/opt/kleidi/config.json` and mTLS certs / AppRole credential files (`/etc/kleidi/tls` or projected SA tokens for `k8s` auth).
+* **SoftHSM / PKCS#11 (CGO build):** non-root `initContainer` / `ExecStartPre` (`init-softhsm.sh`), `/opt/kleidi/config.json`, and `/var/lib/softhsm/tokens`.
 
 ![kleidiv0.1](images/kleidiv0.1.drawio.png)
 

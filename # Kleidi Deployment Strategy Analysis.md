@@ -1,7 +1,7 @@
 # Kleidi Deployment Strategy Analysis
 
-> **Baseline:** `v1.3.0` (`f10d7ef`, maintenance branch `release-1.3`; Go `1.27.5`, `k8s.io/kms` `v0.37.4`, `github.com/eclipse-keypont/crypto11` `v1.6.8`, `github.com/hashicorp/vault/api` `v1.23.0`, `go.uber.org/zap` `v1.28.0`).  
-> For the full KMSv2 specification audit, prioritized codebase gaps, TPM 2.0 Vault/HSM replacement evaluation, and `dev/v2` implementation plan, see [kleidiv2.md](kleidiv2.md).
+> **Baseline:** `v1.3.0` (`f10d7ef`) -> **Kleidi `v2.0` (`dev/v2` Phases 1–4 Implemented)** (`github.com/beezy-dev/kleidi/v2`, Go `1.27.5`, `k8s.io/kms` `v0.37.4`, `github.com/google/go-tpm` `v0.9.8`, `github.com/eclipse-keypont/crypto11` `v1.6.8`, `github.com/hashicorp/vault/api` `v1.23.0`).  
+> Historical deployment-model comparison preserved below; for the completed `v2.0` architecture and `dev/v2` delivery record, see [kleidiv2.md](kleidiv2.md).
 
 ## The Problem: Circular Dependency
 
@@ -34,7 +34,7 @@ graph LR
 
 ## Current Repository Baseline & Recent QA Findings (`v1.3.0` / `f10d7ef`)
 
-Since the initial analysis, `v1.3.0` (`f10d7ef`, QA report [qa-0682827.md](qa-0682827.md)) shipped the dependency modernization and non-breaking Tier 1/Tier 2 hardening:
+Since the initial analysis, `v1.3.0` (`f10d7ef`, QA report [qa-0682827.md](docs/qa/qa-0682827.md)) shipped dependency modernization and non-breaking hardening, and `v2.0` Phases 1–4 have now implemented unified `core.Provider` resilience, pure-Go TPM 2.0 (`internal/providers/tpm2`), `systemd` + `.deb`/`.rpm` + distroless containers, and standalone Linux mode (`kleidi.crypto.v1`):
 
 - **Modernized KMSv2, Zero Go CVEs & Zero `gosec` Findings:** Built on Go `1.27.5`, `k8s.io/kms` `v0.37.4` (pure `google.golang.org/protobuf`; `gogo/protobuf` removed), `github.com/eclipse-keypont/crypto11` `v1.6.8`, `github.com/hashicorp/vault/api` `v1.23.0`, and `go.uber.org/zap` `v1.28.0`. Repository and compiled binary scans report **0 CVEs** in Grype (`grype dir:.`) and **0 issues** in `gosec@v2.30.0` (`make gosec`), enforced by [.github/workflows/ci.yml](.github/workflows/ci.yml).
 - **Hardened Vault & Static Pod Bootstrap:** Eliminated the `LatestKeyID` data race, synchronized `EncryptResponse.KeyID` on Vault Transit rotation, enforced `Decrypt` `KeyID` validation, fixed token renewal payloads, and added [configuration/k8s/deploy/vault-static-pod-kleidi-kms.yaml](configuration/k8s/deploy/vault-static-pod-kleidi-kms.yaml) for cold-boot mTLS `cert`-auth deployments.

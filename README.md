@@ -31,7 +31,7 @@ More here: [Implementation](docs/architecture.md)
 * Vulnerability scan: `make scan` (`grype dir:.`)
 * Full E2E QA suite: `make qa` (`./scripts/qa/run-e2e-qa.sh`; needs `podman`, `kubectl`, `grype`, `swtpm`, network; writes `docs/qa/qa-<commit>.md`)
 * TPM 2.0 only E2E QA: `make qa-tpm2` (`./scripts/qa/run-tpm2-qa.sh`; needs only `go`, `swtpm`, `curl`)
-* Automated CI: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (`go vet`, `gosec`, `NOTICE` check, pure-Go & CGO tests/builds, `systemd` + `swtpm` package verification, hardened container builds & Grype scans)
+* Automated CI/CD: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (`go vet`, `gosec`, `NOTICE` check, pure-Go & CGO tests/builds, `systemd` + `swtpm` package verification, hardened container builds & Grype scans) and [`.github/workflows/release.yml`](.github/workflows/release.yml) (multi-arch OCI releases, SBOMs, Cosign signing, GoReleaser `.deb`/`.rpm`/`.tar.gz`)
 
 # Deployments
 
@@ -39,16 +39,15 @@ More here: [Implementation](docs/architecture.md)
 * [Standalone Linux Mode & CLI (`kleidi.crypto.v1`)](docs/standalone.md)
 * [Migrating from `v1.3.x` to `v2.0.0`](docs/migration-v2.md)
 * [TPM 2.0 Primary Provider](docs/tpm2.md) & [Vault/HSM Replacement Evaluation](docs/tpm2-evaluation.md)
-* [Hardened Non-Root Static Pod Manifests](deploy/k8s/)
+* [Hardened Non-Root Static Pod Manifests](deploy/k8s/) ([TPM 2.0](deploy/k8s/tpm2-static-pod.yaml), [Vault mTLS](deploy/k8s/vault-static-pod.yaml), [SoftHSM](deploy/k8s/softhsm-static-pod.yaml))
 * [HashiCorp Vault Implementation](docs/vault.md)
-* [Vault mTLS Static Pod Manifest](configuration/k8s/deploy/vault-static-pod-kleidi-kms.yaml) (for control-plane cold-boot deployments)
 * [SoftHSM Implementation](docs/softhsm.md)
 
-## Future state  
+## Future state (`v2.1+`)
 * [Kleidi v2 Architecture & Plan](kleidiv2.md)
-* (v)TPM integration (see R&D)
-* AWS/Azure Key Vault integration
-* Delinea/Thycotic integration 
+* Cloud KMS integrations (AWS KMS, Azure Key Vault, GCP KMS)
+* Delinea/Thycotic integration
+* Helm chart / Kustomize overlays
 
 
 ## Additional collaterals

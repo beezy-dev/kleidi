@@ -8,8 +8,8 @@ If this is your first contribution to kleidi, we encourage you to walk through t
 The kleidi community is governed by our [Code of Conduct](code_of_conduct.md). This includes but isn't limited to: kleidi GitHub repositories, Discussions, interaction on social media, conferences and meetups. 
 
 ## License
-By contributing, you agree that your contributions will be licensed under its [Apache License 2.0](https://github.com/beezy/kleidi/blob/main/LICENSE).  
-In short, when you submit code changes, your submissions are understood to be under the same [Apache License 2.0](https://github.com/beezy/kleidi/blob/main/LICENSE) that covers the project. Feel free to contact the maintainers if that's a concern.
+By contributing, you agree that your contributions will be licensed under its [Apache License 2.0](https://github.com/beezy-dev/kleidi/blob/main/LICENSE).  
+In short, when you submit code changes, your submissions are understood to be under the same [Apache License 2.0](https://github.com/beezy-dev/kleidi/blob/main/LICENSE) that covers the project. Feel free to contact the maintainers if that's a concern.
 
 ## Ways to contribute
 
@@ -26,7 +26,7 @@ We welcome many different types of contributions includings:
 Not everything happens through a GitHub pull request. Do not hesitate to start a [GitHub Discussions](https://github.com/beezy-dev/kleidi/discussions) about any of the above topics or anything other relevant to the project. 
 
 ## Open an Issue
-We are using [GitHub Issues](https://github.com/beezy/kleidi/issues) to report and track bugs. 
+We are using [GitHub Issues](https://github.com/beezy-dev/kleidi/issues) to report and track bugs. 
 
 When writing a bug report, do it with details, background, and code sample to ease the understanding and help reproducing the
 unexpected behavior. Use one of the existing templates or follow some example like [this is one](http://stackoverflow.com/q/12488905/180626) or [another one](http://www.openradar.me/11905408).
@@ -165,3 +165,15 @@ Logging rules:
  * `Error`: operation failed; requires operator or caller attention
  * `Info`: key operational lifecycle events (startup flags, key IDs, health/token status)
  * `Debug`: detailed troubleshooting logs (`-debugmode=true`); do not enable in production as they may contain request metadata
+
+### Local Verification Checklist
+
+Before pushing changes, run:
+```bash
+make vet
+make gosec
+make notice-check
+make test
+make qa-tpm2   # fast standalone swtpm E2E (no container runtime required)
+make qa        # full 8-phase E2E QA suite (Podman + Kubernetes + Vault + SoftHSM + TPM2)
+```
