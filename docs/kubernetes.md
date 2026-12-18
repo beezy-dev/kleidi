@@ -90,6 +90,17 @@ resources:
       - identity: {}
 ```
 
+## Multi-Node HA Control Planes & API Server Rescheduling
+
+Each `kube-apiserver` instance shares the same **`etcd`** cluster while connecting only to its node-local Kleidi Unix socket (`/tmp/kleidi/kleidi-kms-plugin.socket` or `/run/kleidi/kleidi-kms-plugin.socket`):
+
+- **How `KMSv2KDF` DEK caching works:** Under Kubernetes KMSv2 (`v1.29+`), `kube-apiserver` calls Kleidi `Encrypt()` once per startup/rotation to wrap a 32-byte random DEK seed and derives per-Secret DEKs locally in memory. On restart or rescheduling, `kube-apiserver` starts with a cold cache and calls local Kleidi `Decrypt()` **once per unique encrypted seed** (typically `< 1 ms` over Unix gRPC).
+- **Rescheduling across joined TPM control-plane nodes:** Because all HA control-plane nodes share the same cluster KEK (`KeyID`) sealed under each node's own TPM SRK (`TPM2_Duplicate` / `TPM2_Import`), `kube-apiserver` restart or rescheduling across joined control-plane nodes is transparent with zero data loss.
+- **Unjoined / replacement nodes (`"autoInit": false`):** Set `"autoInit": false` on joined HA TPM control-plane nodes after initial cluster bootstrap so a fresh or replaced node **fails closed** rather than minting an unrelated KEK. Recover via `export-srk` → `wrap-for-node` → `import-bundle` from a surviving peer, or via offline `escrow-recover`.
+- **Floating control-plane pods on ephemeral workers:** Unless node provisioning automates `TPM2_Duplicate`/`TPM2_Import`, use **`hvault`** ([docs/vault.md](vault.md)) when `kube-apiserver` pods float dynamically across autoscaled worker pools.
+
+See [docs/tpm2.md](tpm2.md) for the complete 3-node join, ordered rotation, and same-TPM vs. cross-TPM backup/restore runbooks.
+
 ## Verifying Manifests Locally
 
 Run the automated Helm + Kustomize validation suite:
