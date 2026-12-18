@@ -177,15 +177,20 @@ if [ "$APT_ONLY" = "false" ]; then
     if [ "$UNSIGNED" = "false" ] && command -v rpmsign >/dev/null 2>&1; then
       if find "$rdir" -maxdepth 1 -type f -name '*.rpm' | grep -q .; then
         GPG_BIN="$(command -v gpg)"
-        SIGN_EXTRA=""
-        if [ -n "$PASS_FILE" ]; then
-          SIGN_EXTRA="--passphrase-file ${PASS_FILE}"
-        fi
+        GPG_WRAPPER="${WORK_TMP}/gpg-rpm-wrapper.sh"
+        {
+          printf '#!/usr/bin/env bash\n'
+          if [ -n "$PASS_FILE" ]; then
+            printf 'exec "%s" --batch --no-tty --pinentry-mode loopback --passphrase-file "%s" "$@"\n' "$GPG_BIN" "$PASS_FILE"
+          else
+            printf 'exec "%s" --batch --no-tty --pinentry-mode loopback "$@"\n' "$GPG_BIN"
+          fi
+        } > "$GPG_WRAPPER"
+        chmod 0700 "$GPG_WRAPPER"
         while IFS= read -r -d '' rpmf; do
           rpmsign --define "_signature gpg" \
             --define "_gpg_name ${GPG_KEY_ID}" \
-            --define "__gpg ${GPG_BIN}" \
-            --define "__gpg_sign_cmd %{__gpg} --batch --no-armor --pinentry-mode loopback ${SIGN_EXTRA} --no-secmem-warning -u \"%{_gpg_name}\" -sbo %{__signature_filename} %{__plaintext_filename}" \
+            --define "__gpg ${GPG_WRAPPER}" \
             --addsign "$rpmf"
         done < <(find "$rdir" -maxdepth 1 -type f -name '*.rpm' -print0)
       fi

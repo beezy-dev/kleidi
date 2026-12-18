@@ -248,7 +248,7 @@ jobs:
           path: src
 
       - name: Download built .deb and .rpm packages
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v4.3.0
         with:
           name: kleidi-os-packages
           path: pkg-in
