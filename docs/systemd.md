@@ -53,6 +53,24 @@ sudo systemd-tmpfiles --create
 sudo systemctl daemon-reload
 ```
 
+### Package Distribution & Checksum Verification
+
+- **Current `v2.0.0` Distribution:** `.deb`, `.rpm`, and `.tar.gz` artifacts — along with `SHA256SUMS`, keyless Cosign signatures (`SHA256SUMS.sig` / `SHA256SUMS.pem`), and SPDX SBOMs — are published directly as **GitHub Release assets** (container images and the Helm chart are published via `ghcr.io`).
+- **Why not `apt` / `dnf` on GitHub Packages yet:** GitHub Packages supports OCI/Docker (`ghcr.io`), npm, Maven, Gradle, NuGet, and RubyGems, but does **not** natively host APT (`.deb`) or YUM/DNF (`.rpm`) package repositories. Supporting drop-in `/etc/apt/sources.list.d/kleidi.sources` and `/etc/yum.repos.d/kleidi.repo` feeds via either a GPG-signed GitHub Pages static repository or Cloudsmith OSS is tracked for `v2.1+` in [kleidiv2.md](../kleidiv2.md) (ADR-9).
+
+Verify downloaded release packages against `SHA256SUMS` and Cosign before installing:
+
+```bash
+cosign verify-blob \
+  --certificate SHA256SUMS.pem \
+  --signature SHA256SUMS.sig \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp 'https://github\.com/beezy-dev/kleidi/\.github/workflows/release\.yml@refs/tags/v.*' \
+  SHA256SUMS
+
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
 ---
 
 ## Provider Configuration

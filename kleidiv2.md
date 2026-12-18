@@ -1,6 +1,6 @@
 # Kleidi v2 Architecture, KMSv2 Compliance Audit & Implementation Plan
 
-> **Status:** 2-Part Delivery Plan — Part 1 (`v1.3.0` hardening — **Completed** @ tag `v1.3.0` / `f10d7ef`, maintenance branch `release-1.3`) & Part 2 (`v2.0` architecture — **Active** on branch `dev/v2`)  
+> **Status:** 2-Part Delivery Plan — Part 1 (`v1.3.0` hardening — **Completed** @ tag `v1.3.0` / `f10d7ef`, maintenance branch `release-1.3`) & Part 2 (`v2.0` architecture — **Feature Complete** across Phases 1–4 + Helm/Kustomize; VM/hardware validation & `v2.0.0` release cut in progress on `dev/v2` / `v2/helm-kustomize`)  
 > **Repository Baseline:** Audit baseline `58b279c` → Part 1 released at `v1.3.0` (`f10d7ef`; QA evidence in [docs/qa/qa-0682827.md](docs/qa/qa-0682827.md))  
 > **Companion Document:** [# Kleidi Deployment Strategy Analysis.md](%23%20Kleidi%20Deployment%20Strategy%20Analysis.md)
 
@@ -212,7 +212,7 @@ Before TPM 2.0 can safely replace Vault or HSM in production clusters, the `v2` 
   2. Real-hardware `/dev/tpmrm0` benchmarks quantify `Encrypt`/`Decrypt`/`Status` latency and throughput against Vault and SoftHSM.
   3. Node replacement + `TPM2_Duplicate`/`TPM2_Import` join + offline escrow recovery drill succeeds with zero data loss.
   4. OS kernel/package upgrade test confirms PCR policy design does not break decryption on reboot.
-- **Phase 2 code-review hardening (implemented):** fsync'd atomic key persistence with rotation rollback, refusal to overwrite or equal-version-displace keys on HA import, stronger escrow passphrase/iteration bounds, `authValueFile`, SRK creation only on `TPM_RC_HANDLE`, non-blocking health probes during rotation, and emulator-transport warnings. Details: [docs/tpm2.md](docs/tpm2.md). Still open: validation of `TPM2_Duplicate` objects on real hardware (gate item 2).
+- **Phase 2 code-review hardening (implemented):** fsync'd atomic key persistence with rotation rollback, refusal to overwrite or equal-version-displace keys on HA import, stronger escrow passphrase/iteration bounds, `authValueFile`, SRK creation only on `TPM_RC_HANDLE`, non-blocking health probes during rotation, and emulator-transport warnings. Details: [docs/tpm2.md](docs/tpm2.md). Single-VM kernel `/dev/tpmrm0` (vTPM) `.deb` + `systemd` + resilience/DR validation (`RES-01`–`RES-11`) is **completed** on Ubuntu 26.10 ([docs/qa/qa-vm-ubuntu-febc52a.md](docs/qa/qa-vm-ubuntu-febc52a.md), `11/11 PASS`). Still open: `.rpm` VM validation, multi-VM cross-TPM HA (`HA-01`–`HA-04`), and physical hardware `/dev/tpmrm0` validation (`HW-01`–`HW-04`) tracked in [docs/resilience-dr-test-matrix.md](docs/resilience-dr-test-matrix.md).
 - **Post-Evaluation Decision (`v2.1+`):** Based on the Phase 2 evaluation report, decide whether to recommend TPM 2.0 as Kleidi's default standalone/edge backend, document clear "When to keep Vault vs. switch to TPM 2.0" guidance, and evaluate deprecating SoftHSM/PKCS#11 in a future release.
 
 ---
@@ -326,10 +326,19 @@ deploy/
 - Added Vault dynamic TLS client certificate reload ([internal/providers/tls_reload.go](internal/providers/tls_reload.go), `GetClientCertificate` + idle connection closing) and optional AppRole auth (`"authmethod": "approle"` in [internal/providers/hauthprovider.go](internal/providers/hauthprovider.go)).
 - Bumped `go.mod` module path to `github.com/beezy-dev/kleidi/v2`, added [docs/standalone.md](docs/standalone.md), [docs/migration-v2.md](docs/migration-v2.md), and [configuration/kleidi/vault-approle-config.json](configuration/kleidi/vault-approle-config.json), and updated [scripts/generate-notice.sh](scripts/generate-notice.sh).
 - Added Kubernetes packaging for `v2.0`: Helm v3 chart ([deploy/charts/kleidi/](deploy/charts/kleidi/)) supporting `daemonset` and `staticPod` profiles with strict JSON schema & cold-boot `configMap`/`secret` guards, modular Kustomize v5 base & 9 overlays ([deploy/kustomize/](deploy/kustomize/)), automated manifest verification ([scripts/qa/test-k8s-manifests.sh](scripts/qa/test-k8s-manifests.sh) / `make test-k8s`), OCI chart publishing in [.github/workflows/release.yml](.github/workflows/release.yml), and [docs/kubernetes.md](docs/kubernetes.md).
-- **QA Gate:** Full 8-phase E2E QA (`make qa`), Helm & Kustomize matrix validation (`make test-k8s`), `CGO_ENABLED=0` & `-race` tests, `gosec` (`Issues: 0`), `grype`, Kubernetes `v1.37.0` KMSv2 regression, standalone Linux CLI/daemon, Vault AppRole & live mTLS cert rotation all pass cleanly.
+- **QA Gate:** Full 8-phase E2E QA (`make qa`), Helm & Kustomize matrix validation (`make test-k8s`), `CGO_ENABLED=0` & `-race` tests, `gosec` (`Issues: 0`), `grype`, Kubernetes `v1.37.0` KMSv2 regression, standalone Linux CLI/daemon, Vault AppRole & live mTLS cert rotation, and Ubuntu `.deb` single-VM resilience/DR QA ([docs/qa/qa-vm-ubuntu-febc52a.md](docs/qa/qa-vm-ubuntu-febc52a.md)) all pass cleanly.
+
+#### `v2.0.0` Release Readiness Checklist
+- [x] Phases 1–4 engineering deliverables (`core.Provider`, TPM 2.0, `systemd`/packaging/containers, standalone Linux CLI/gRPC, Vault AppRole & dynamic TLS reload, Helm chart, Kustomize overlays)
+- [x] CI verification (`go vet`, `gosec`, `-race` unit/integration tests, `tpm2-e2e`, `systemd` + `swtpm` `.deb`, GoReleaser snapshot dry-run, hardened container Grype scans, Helm & Kustomize matrix)
+- [x] Single-VM `.deb` + `systemd` + kernel `/dev/tpmrm0` (vTPM) resilience & DR suite (`RES-01`–`RES-11`, [docs/qa/qa-vm-ubuntu-febc52a.md](docs/qa/qa-vm-ubuntu-febc52a.md))
+- [ ] Single-VM `.rpm` (SELinux enforcing) + multi-VM cross-TPM HA (`HA-01`–`HA-04` in [docs/resilience-dr-test-matrix.md](docs/resilience-dr-test-matrix.md))
+- [ ] Host TPM passthrough & physical hardware TPM validation/benchmarks (`HW-01`–`HW-04` & [docs/tpm2-evaluation.md](docs/tpm2-evaluation.md))
+- [ ] Pre-release tag validation (`v2.0.0-rc.1` exercising tag-triggered [.github/workflows/release.yml](.github/workflows/release.yml)), merge `dev/v2` → `main`, and cut signed GA tag `v2.0.0`
 
 #### Phase 5 — Ecosystem Extensions (`v2.1+`, future)
 - Cloud KMS backends (AWS KMS, Azure Key Vault, GCP KMS) and Delinea integration.
+- **Native APT (`.deb`) & YUM/DNF (`.rpm`) package repositories** (see ADR-9): GitHub Packages supports OCI (`ghcr.io`), npm, Maven, Gradle, NuGet, and RubyGems, but does **not** natively host APT or RPM repositories; `v2.1+` will automate either a GPG-signed GitHub Pages static `apt`/`rpm` repository (`apt-ftparchive` + `createrepo_c`) or Cloudsmith OSS publishing from [.github/workflows/release.yml](.github/workflows/release.yml) so admins can install/upgrade via `sources.list.d` / `yum.repos.d`.
 - Evaluate SoftHSM/Vault deprecation or default-backend promotion based on Phase 2 evaluation outcomes and community adoption.
 
 ---
@@ -346,3 +355,4 @@ deploy/
 | **ADR-6** | **Vault `Status()` Probe Strategy** | (a) Background key/token loop + cached status (optional periodic crypto self-test); (b) Live `GetTransitKey` on every `Status()` call | **(a) Background watcher + lightweight `GetTransitKey`:** Satisfies KMSv2 low-load requirement while detecting sealed/unreachable Vault within one poll interval. |
 | **ADR-7** | **TPM 2.0 Multi-Node HA Key Distribution & DR Escrow** | (a) `TPM2_Duplicate`/`TPM2_Import` shared cluster KEK + encrypted offline escrow; (b) Single-node/edge TPM only (require Vault for HA); (c) External KMS + local TPM hybrid | **(a) `TPM2_Duplicate`/`TPM2_Import` + offline DR escrow:** Enables TPM 2.0 to replace Vault/HSM even on 3-node HA control planes while protecting against node/hardware loss. |
 | **ADR-8** | **TPM 2.0 PCR Binding Policy** | (a) Default SRK + `authValue` with opt-in Secure Boot PCR 7 / `TPM2_PolicyAuthorize`; (b) Hardcoded full-boot PCR (`0+7+8+9`) binding | **(a) Default SRK + `authValue` (opt-in PCR 7 / `PolicyAuthorize`):** Prevents routine OS kernel/initrd updates from breaking `etcd` secret decryption on reboot. |
+| **ADR-9** | **Linux `.deb` / `.rpm` Package Distribution** | (a) GitHub Release assets only (`.deb`/`.rpm`/`SHA256SUMS`/Cosign); (b) GPG-signed GitHub Pages static `apt`/`rpm` repo (`apt-ftparchive` + `createrepo_c`); (c) Cloudsmith/Packagecloud OSS repo | **`v2.0.0`: (a) GitHub Release assets** (fastest path since GitHub Packages lacks native APT/RPM); **`v2.1+`: (b) GPG-signed GitHub Pages repo** (zero external vendor) or **(c) Cloudsmith OSS** for native `apt`/`dnf` repo configs. |
