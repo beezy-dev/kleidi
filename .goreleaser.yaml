@@ -112,8 +112,10 @@ checksum:
   algorithm: sha256
 
 sboms:
-  - artifacts: archive
-  - artifacts: package
+  - id: archive
+    artifacts: archive
+  - id: package
+    artifacts: package
 
 changelog:
   sort: asc
