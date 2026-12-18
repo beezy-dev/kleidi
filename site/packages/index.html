@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Linux Package Repository (APT &amp; DNF) // Kleidi — beezy.dev</title>
+  <meta name="description" content="Install and update Kleidi using signed Debian/Ubuntu APT and RHEL/Rocky/Fedora DNF repositories or immutable tarballs from https://kleidi.beezy.dev.">
+
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://kleidi.beezy.dev/packages/">
+  <meta property="og:title" content="Linux Package Repository (APT &amp; DNF) // Kleidi">
+  <meta property="og:description" content="GPG-signed APT and RPM repositories plus Cosign verification for Kleidi v2.x Linux packages.">
+
+  <link rel="icon" type="image/png" href="../images/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;0,800;1,700;1,800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+
+<body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <div class="term-window">
+    <header class="term-header site-header is-wide">
+      <div class="term-bar-top header-inner">
+        <div class="term-bar-left">
+          <div class="term-dots" aria-hidden="true">
+            <span class="term-dot term-dot-red"></span>
+            <span class="term-dot term-dot-amber"></span>
+            <span class="term-dot term-dot-green"></span>
+          </div>
+          <a href="../index.html" class="term-cmd"><span class="term-cmd-prompt" aria-hidden="true">&gt;</span>./kleidi-docs</a>
+        </div>
+
+        <div class="header-actions">
+          <nav class="site-nav" aria-label="Primary">
+            <button class="menu-button" type="button" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
+              <span>Menu</span>
+            </button>
+            <ul id="site-menu" class="site-menu">
+              <li><a href="../index.html">Home</a></li>
+              <li><a href="../v2/index.html">v2.x Docs</a></li>
+              <li><a href="../v1/index.html">v1.x Docs</a></li>
+              <li><a href="index.html" aria-current="page">Packages</a></li>
+              <li><a href="https://github.com/beezy-dev/kleidi" target="_blank" rel="noopener noreferrer">GitHub</a></li>
+              <li><a href="https://beezy.dev/" target="_blank" rel="noopener noreferrer">beezy.dev</a></li>
+            </ul>
+          </nav>
+          <button type="button" id="a11y-badge" class="a11y-btn" aria-pressed="false">
+            <span id="a11y-badge-label">A11Y: WCAG-AA</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="version-strip">
+        <div class="version-links">
+          <span class="version-label">Package Feeds:</span>
+          <a href="../v2/index.html" class="version-pill">v2.x <span class="lip-badge lip-badge--active">v2.0.0 Latest</span></a>
+          <a href="../v1/index.html" class="version-pill">v1.x <span class="lip-badge lip-badge--paused">v1.3.x Container Only</span></a>
+        </div>
+        <span class="lip-sec-tag">https://kleidi.beezy.dev/apt &middot; /rpm</span>
+      </div>
+      <div id="a11y-status" class="visually-hidden" aria-live="polite"></div>
+    </header>
+
+    <main id="main-content" class="term-body" tabindex="-1">
+      <div class="docs-layout">
+        <aside class="docs-toc" aria-label="On this page">
+          <div class="docs-toc-title">On this page</div>
+          <ul>
+            <li><a href="#overview">Repository Overview</a></li>
+            <li><a href="#apt-repo">Debian &amp; Ubuntu (APT)</a></li>
+            <li><a href="#rpm-repo">RHEL, Rocky &amp; Fedora (DNF)</a></li>
+            <li><a href="#immutable">Immutable OS (.tar.gz)</a></li>
+            <li><a href="#verify-cosign">Verify Release Checksums</a></li>
+            <li><a href="#repo-layout">Published Layout</a></li>
+          </ul>
+        </aside>
+
+        <div class="docs-main">
+          <section id="overview" class="lip-section">
+            <div class="lip-sec-head">
+              <h1>Signed Linux Package Repositories</h1>
+              <span class="lip-badge lip-badge--active">amd64 &amp; arm64</span>
+            </div>
+            <p>
+              GitHub Packages supports OCI container images and Helm charts (<code>ghcr.io</code>) cleanly, but does not host native APT or YUM/DNF repositories. Starting with <strong>Kleidi v2.0.0</strong>, releases automatically publish GPG-signed static <strong>APT (<code>.deb</code>)</strong> and <strong>DNF/RPM (<code>.rpm</code>)</strong> repositories directly on <code>https://kleidi.beezy.dev</code> alongside GitHub Release artifacts.
+            </p>
+            <div class="lip-callout lip-callout--info">
+              <span class="lip-callout-title">WHAT THE NATIVE PACKAGES INCLUDE</span>
+              Pure-Go static binary (<code>CGO_ENABLED=0</code>) at <code>/usr/bin/kleidi-kms-plugin</code> supporting both <strong>TPM 2.0</strong> and <strong>HashiCorp Vault</strong>, hardened <code>systemd</code> unit (<code>kleidi.service</code>), <code>sysusers.d</code> (<code>kleidi</code> user in <code>tss</code> group), <code>tmpfiles.d</code>, and <code>config|noreplace</code> templates in <code>/etc/kleidi/</code>.
+            </div>
+          </section>
+
+          <section id="apt-repo" class="lip-section">
+            <div class="lip-sec-head">
+              <h2>Debian &amp; Ubuntu (APT)</h2>
+              <span class="lip-sec-tag">/etc/apt/sources.list.d/kleidi.sources</span>
+            </div>
+            <p>Install the repository signing key and DEB822 source configuration (Ubuntu 22.04+, Debian 12+):</p>
+            <div class="code-block">
+              <div class="code-head">
+                <span>bash — add kleidi APT repo and install</span>
+                <button type="button" class="code-copy-btn">Copy</button>
+              </div>
+              <pre><code>sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://kleidi.beezy.dev/gpg.asc | sudo tee /etc/apt/keyrings/kleidi.asc &gt;/dev/null
+
+cat &lt;&lt;'EOF' | sudo tee /etc/apt/sources.list.d/kleidi.sources &gt;/dev/null
+Types: deb
+URIs: https://kleidi.beezy.dev/apt
+Suites: stable
+Components: main
+Architectures: amd64 arm64
+Signed-By: /etc/apt/keyrings/kleidi.asc
+EOF
+
+sudo apt-get update
+sudo apt-get install -y kleidi</code></pre>
+            </div>
+          </section>
+
+          <section id="rpm-repo" class="lip-section">
+            <div class="lip-sec-head">
+              <h2>RHEL, Rocky, Alma &amp; Fedora (DNF / YUM)</h2>
+              <span class="lip-sec-tag">/etc/yum.repos.d/kleidi.repo</span>
+            </div>
+            <p>Both package headers and <code>repodata/repomd.xml</code> metadata are GPG-signed for <code>x86_64</code> and <code>aarch64</code>:</p>
+            <div class="code-block">
+              <div class="code-head">
+                <span>bash — add kleidi DNF repo and install</span>
+                <button type="button" class="code-copy-btn">Copy</button>
+              </div>
+              <pre><code>cat &lt;&lt;'EOF' | sudo tee /etc/yum.repos.d/kleidi.repo &gt;/dev/null
+[kleidi]
+name=Kleidi Repository
+baseurl=https://kleidi.beezy.dev/rpm/$basearch
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://kleidi.beezy.dev/gpg.asc
+EOF
+
+sudo dnf install -y kleidi</code></pre>
+            </div>
+          </section>
+
+          <section id="immutable" class="lip-section">
+            <div class="lip-sec-head">
+              <h2>Immutable Linux (Flatcar / CoreOS / Talos)</h2>
+              <span class="lip-sec-tag">.tar.gz bundle</span>
+            </div>
+            <p>Download the architecture tarball from <a href="https://github.com/beezy-dev/kleidi/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a> and install the pure-Go binary + <code>systemd</code> assets under <code>/usr/local</code> and <code>/etc</code>:</p>
+            <div class="code-block">
+              <div class="code-head">
+                <span>bash — install from .tar.gz</span>
+                <button type="button" class="code-copy-btn">Copy</button>
+              </div>
+              <pre><code>VERSION=2.0.0
+ARCH=amd64
+curl -LO "https://github.com/beezy-dev/kleidi/releases/download/v${VERSION}/kleidi_${VERSION}_linux_${ARCH}.tar.gz"
+tar -xzf "kleidi_${VERSION}_linux_${ARCH}.tar.gz" -C /tmp/kleidi-pkg
+sudo install -m 0755 /tmp/kleidi-pkg/kleidi-kms-plugin /usr/local/bin/kleidi-kms-plugin
+sudo install -m 0644 /tmp/kleidi-pkg/deploy/systemd/kleidi.sysusers /etc/sysusers.d/kleidi.conf
+sudo install -m 0644 /tmp/kleidi-pkg/deploy/systemd/kleidi.tmpfiles /etc/tmpfiles.d/kleidi.conf
+sudo install -m 0644 /tmp/kleidi-pkg/deploy/systemd/kleidi.service /etc/systemd/system/kleidi.service
+sudo sed -i 's|/usr/bin/kleidi-kms-plugin|/usr/local/bin/kleidi-kms-plugin|' /etc/systemd/system/kleidi.service
+sudo systemd-sysusers &amp;&amp; sudo systemd-tmpfiles --create &amp;&amp; sudo systemctl daemon-reload</code></pre>
+            </div>
+          </section>
+
+          <section id="verify-cosign" class="lip-section">
+            <div class="lip-sec-head">
+              <h2>Verifying Direct Release Downloads (Cosign &amp; SHA256)</h2>
+              <span class="lip-sec-tag">Supply Chain</span>
+            </div>
+            <p>All release archives and packages include <code>SHA256SUMS</code>, keyless Sigstore Cosign signatures, and SPDX SBOMs:</p>
+            <div class="code-block">
+              <div class="code-head">
+                <span>bash — verify SHA256SUMS with Cosign</span>
+                <button type="button" class="code-copy-btn">Copy</button>
+              </div>
+              <pre><code>cosign verify-blob \
+  --certificate SHA256SUMS.pem \
+  --signature SHA256SUMS.sig \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp 'https://github\.com/beezy-dev/kleidi/\.github/workflows/release\.yml@refs/tags/v.*' \
+  SHA256SUMS
+
+sha256sum -c --ignore-missing SHA256SUMS</code></pre>
+            </div>
+          </section>
+
+          <section id="repo-layout" class="lip-section">
+            <div class="lip-sec-head">
+              <h2>Published Repository Layout</h2>
+              <span class="lip-sec-tag">gh-pages tree</span>
+            </div>
+            <div tabindex="0" role="region" aria-labelledby="layout-table-cap" class="table-wrapper">
+              <table class="data-table">
+                <caption id="layout-table-cap">Static paths served at https://kleidi.beezy.dev/</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Path</th>
+                    <th scope="col">Purpose</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row"><code>/gpg.asc</code></th>
+                    <td data-label="Purpose">ASCII-armored public GPG key used for APT <code>InRelease</code>/<code>Release.gpg</code>, RPM packages, and <code>repomd.xml.asc</code>.</td>
+                  </tr>
+                  <tr>
+                    <th scope="row"><code>/apt/dists/stable/InRelease</code></th>
+                    <td data-label="Purpose">Clearsigned APT metadata index for <code>amd64</code> and <code>arm64</code> binary packages.</td>
+                  </tr>
+                  <tr>
+                    <th scope="row"><code>/apt/pool/main/</code></th>
+                    <td data-label="Purpose">Accumulated <code>kleidi_*_linux_{amd64,arm64}.deb</code> release packages.</td>
+                  </tr>
+                  <tr>
+                    <th scope="row"><code>/rpm/{x86_64,aarch64}/</code></th>
+                    <td data-label="Purpose">Signed <code>.rpm</code> packages plus <code>repodata/repomd.xml</code> and detached <code>repodata/repomd.xml.asc</code>.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <footer class="lip-footer-wrap">
+      <div class="lip-statusbar">
+        <span class="sb-status">PACKAGES</span>
+        <span class="sb-center">kleidi.beezy.dev/packages :: GPG-signed APT &amp; RPM repos :: Apache-2.0</span>
+        <span class="sb-encoding">UTF-8</span>
+        <span class="sb-license">Apache-2.0 &middot; WCAG-AA</span>
+      </div>
+      <div class="term-cursor-line" aria-hidden="true">
+        <span>&gt;</span><span class="term-cursor"></span>
+      </div>
+    </footer>
+  </div>
+
+  <script src="../assets/site.js" defer></script>
+</body>
+
+</html>

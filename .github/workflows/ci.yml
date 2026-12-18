@@ -287,3 +287,44 @@ jobs:
 
       - name: Lint and validate Helm chart and Kustomize overlays
         run: ./scripts/qa/test-k8s-manifests.sh
+
+  site-and-pkg-repo:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Validate kleidi.beezy.dev docs site
+        run: python3 site/test_site.py
+
+      - name: Install APT and RPM repository tooling
+        run: sudo apt-get update && sudo apt-get install -y dpkg-dev apt-utils createrepo-c rpm gnupg
+
+      - name: Build packages and test GPG-signed APT/RPM repository generation
+        run: |
+          ./scripts/build-packages.sh
+          TMP_GNUPG="$(mktemp -d)"
+          TMP_REPO="$(mktemp -d)"
+          TMP_RPMDB="$(mktemp -d)"
+          trap 'rm -rf "$TMP_GNUPG" "$TMP_REPO" "$TMP_RPMDB"' EXIT
+          chmod 700 "$TMP_GNUPG"
+          export GNUPGHOME="$TMP_GNUPG"
+
+          gpg --batch --passphrase '' --quick-generate-key "Kleidi CI <ci@beezy.dev>" rsa4096 sign 1d
+          ./scripts/packaging/build-pkg-repo.sh --packages-dir dist --output-dir "$TMP_REPO"
+
+          test -s "${TMP_REPO}/gpg.asc"
+          gpg --verify "${TMP_REPO}/apt/dists/stable/Release.gpg" "${TMP_REPO}/apt/dists/stable/Release"
+          gpg --verify "${TMP_REPO}/apt/dists/stable/InRelease"
+          for rarch in x86_64 aarch64; do
+            gpg --verify "${TMP_REPO}/rpm/${rarch}/repodata/repomd.xml.asc" "${TMP_REPO}/rpm/${rarch}/repodata/repomd.xml"
+          done
+          rpm --dbpath "$TMP_RPMDB" --import "${TMP_REPO}/gpg.asc"
+          rpm --dbpath "$TMP_RPMDB" --checksig "${TMP_REPO}/rpm/x86_64/"*.rpm "${TMP_REPO}/rpm/aarch64/"*.rpm

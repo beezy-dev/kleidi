@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>v1.x User Documentation (v1.3.x Maintenance) // Kleidi — beezy.dev</title>
+  <meta name="description" content="Maintenance-track user documentation for Kleidi v1.x (v1.3.0 / release-1.3): Kubernetes KMSv2 with HashiCorp Vault Transit and SoftHSM/PKCS#11.">
+
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://kleidi.beezy.dev/v1/">
+  <meta property="og:title" content="v1.x User Documentation (v1.3.x Maintenance) // Kleidi">
+  <meta property="og:description" content="Configure and operate Kleidi v1.3.x on Kubernetes KMSv2 with Vault Transit and SoftHSMv2.">
+
+  <link rel="icon" type="image/png" href="../images/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;0,800;1,700;1,800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+
+<body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <div class="term-window">
+    <header class="term-header site-header is-wide">
+      <div class="term-bar-top header-inner">
+        <div class="term-bar-left">
+          <div class="term-dots" aria-hidden="true">
+            <span class="term-dot term-dot-red"></span>
+            <span class="term-dot term-dot-amber"></span>
+            <span class="term-dot term-dot-green"></span>
+          </div>
+          <a href="../index.html" class="term-cmd"><span class="term-cmd-prompt" aria-hidden="true">&gt;</span>./kleidi-docs</a>
+        </div>
+
+        <div class="header-actions">
+          <nav class="site-nav" aria-label="Primary">
+            <button class="menu-button" type="button" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
+              <span>Menu</span>
+            </button>
+            <ul id="site-menu" class="site-menu">
+              <li><a href="../index.html">Home</a></li>
+              <li><a href="../v2/index.html">v2.x Docs</a></li>
+              <li><a href="index.html" aria-current="page">v1.x Docs</a></li>
+              <li><a href="../packages/index.html">Packages</a></li>
+              <li><a href="https://github.com/beezy-dev/kleidi" target="_blank" rel="noopener noreferrer">GitHub</a></li>
+              <li><a href="https://beezy.dev/" target="_blank" rel="noopener noreferrer">beezy.dev</a></li>
+            </ul>
+          </nav>
+          <button type="button" id="a11y-badge" class="a11y-btn" aria-pressed="false">
+            <span id="a11y-badge-label">A11Y: WCAG-AA</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="version-strip">
+        <div class="version-links">
+          <span class="version-label">Docs Track:</span>
+          <a href="../v2/index.html" class="version-pill">v2.x <span class="lip-badge lip-badge--active">v2.0.0 Latest</span></a>
+          <a href="index.html" class="version-pill" aria-current="page">v1.x <span class="lip-badge lip-badge--paused">v1.3.x Maintenance</span></a>
+        </div>
+        <span class="lip-sec-tag">branch release-1.3 &middot; tag v1.3.0 &middot; Go 1.27.5</span>
+      </div>
+      <div id="a11y-status" class="visually-hidden" aria-live="polite"></div>
+    </header>
+
+    <main id="main-content" class="term-body" tabindex="-1">
+      <div class="docs-layout">
+        <aside class="docs-toc" aria-label="On this page">
+          <div class="docs-toc-title">On this page</div>
+          <ul>
+            <li><a href="#scope">1. v1.x Scope &amp; Lifecycle</a></li>
+            <li><a href="#images">2. Container Images</a></li>
+            <li><a href="#vault">3. HashiCorp Vault</a></li>
+            <li><a href="#softhsm">4. SoftHSM / PKCS#11</a></li>
+            <li><a href="#encryption-config">5. EncryptionConfiguration</a></li>
+            <li><a href="#upgrade">6. Upgrading to v2.0</a></li>
+          </ul>
+        </aside>
+
+        <div class="docs-main">
+          <section id="scope" class="lip-section">
+            <div class="lip-sec-head">
+              <h1>Kleidi v1.x User Documentation (v1.3.x)</h1>
+              <span class="lip-badge lip-badge--paused">Maintenance Track</span>
+            </div>
+
+            <div class="lip-callout lip-callout--warn">
+              <span class="lip-callout-title">MAINTENANCE BRANCH NOTICE (release-1.3)</span>
+              The <code>v1.x</code> line (latest release <code>v1.3.0</code> on branch <code>release-1.3</code>) receives security and CVE backports only. <strong>TPM 2.0, native Linux <code>.deb</code>/<code>.rpm</code> <code>systemd</code> packages, Standalone CLI mode, Helm/Kustomize overlays, and Vault AppRole + live TLS reload are available exclusively in <a href="../v2/index.html">Kleidi v2.x</a>.</strong>
+            </div>
+
+            <p>
+              Kleidi <code>v1.3.0</code> provides a Kubernetes KMSv2 gRPC plugin (<code>k8s.io/kms v0.37.4</code>) for Kubernetes <code>1.29+</code> on <strong>Go <code>1.27.5</code></strong>, supporting two backends:
+            </p>
+            <ul class="docs-list">
+              <li><strong>HashiCorp Vault Transit (<code>-provider=hvault</code>):</strong> Concurrent <code>LatestKeyID</code> synchronization (<code>RWMutex</code>), automatic Transit key rotation tracking, <code>req.KeyID</code> validation, <code>RenewOwnToken</code> fixes, and cancel-aware retries.</li>
+              <li><strong>SoftHSM / PKCS#11 (<code>-provider=softhsm</code>):</strong> AES-GCM wrapping via <code>crypto11 v1.6.8</code> paired with the <code>kleidi-kms-init</code> token initializer container.</li>
+            </ul>
+          </section>
+
+          <section id="images" class="lip-section">
+            <div class="lip-sec-head">
+              <h2>2. Release Container Images (v1.3.0)</h2>
+              <span class="lip-sec-tag">ghcr.io/beezy-dev/</span>
+            </div>
+            <div tabindex="0" role="region" aria-labelledby="v1-images-cap" class="table-wrapper">
+              <table class="data-table">
+                <caption id="v1-images-cap">Container images published for Kleidi v1.3.0</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Image</th>
+                    <th scope="col">Tag</th>
+                    <th scope="col">Purpose</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row"><code>ghcr.io/beezy-dev/kleidi-kms-plugin</code></th>
+                    <td data-label="Tag"><code>vault-v1.3.0</code></td>
+                    <td data-label="Purpose">HashiCorp Vault KMSv2 plugin (<code>k8s</code> and mTLS <code>cert</code> auth)</td>
+                  </tr>
+                  <tr>
+                    <th scope="row"><code>ghcr.io/beezy-dev/kleidi-kms-plugin</code></th>
+                    <td data-label="Tag"><code>hsm-v1.3.0</code></td>
+                    <td data-label="Purpose">SoftHSM / PKCS#11 KMSv2 plugin</td>
+                  </tr>
+                  <tr>
+                    <th scope="row"><code>ghcr.io/beezy-dev/kleidi-kms-init</code></th>
+                    <td data-label="Tag"><code>hsm-v1.3.0</code></td>
+                    <td data-label="Purpose">Init container initializing the SoftHSMv2 token &amp; AES key</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="vault" class="lip-section">
+            <div class="lip-sec-head">
+              <h2>3. HashiCorp Vault (v1.3.x)</h2>
+              <span class="lip-sec-tag">-provider=hvault</span>
+            </div>
+            <p>
+              Use mTLS <code>cert</code> auth inside a Static Pod in <code>/etc/kubernetes/manifests/</code> for cold-boot cluster recovery (before <code>kube-apiserver</code> or Vault Kubernetes auth is reachable), or <code>k8s</code> auth in a <code>DaemonSet</code> for clusters where nodes start after the control plane.
+            </p>
+            <div class="code-block">
+              <div class="code-head">
+                <span>json — /opt/kleidi/config.json (v1.3.0 Vault mTLS cert auth)</span>
+                <button type="button" class="code-copy-btn">Copy</button>
+              </div>
+              <pre><code>{
+  "namespace": "",
+  "transitkey": "kleidi",
+  "address": "https://vault.example.com:8200",
+  "transitpath": "transit",
+  "authmethod": "cert",
+  "authpath": "cert",
+  "caCert": "/etc/kleidi/tls/ca.crt",
+  "clientCert": "/etc/kleidi/tls/client.crt",
+  "clientKey": "/etc/kleidi/tls/client.key"
+}</code></pre>
+            </div>
+            <div class="code-block">
+              <div class="code-head">
+                <span>json — /opt/kleidi/config.json (v1.3.0 Vault k8s auth)</span>
+                <button type="button" class="code-copy-btn">Copy</button>
+              </div>
+              <pre><code>{
+  "namespace": "",
+  "transitkey": "kleidi",
+  "vaultrole": "kleidi",
+  "address": "https://vault.example.com:8200",
+  "transitpath": "transit",
+  "authmethod": "k8s",
+  "authpath": "kubernetes"
+}</code></pre>
+            </div>
+          </section>
+
+          <section id="softhsm" class="lip-section">
+            <div class="lip-sec-head">
+              <h2>4. SoftHSM / PKCS#11 (v1.3.x)</h2>
+              <span class="lip-sec-tag">-provider=softhsm</span>
+            </div>
+            <p>
+              In <code>v1.3.x</code>, SoftHSMv2 uses a single key label defined in <code>/opt/kleidi/config.json</code> and initialized by <code>kleidi-kms-init:hsm-v1.3.0</code>:
+            </p>
+            <div class="code-block">
+              <div class="code-head">
+                <span>json — /opt/kleidi/config.json (v1.3.0 SoftHSM)</span>
+                <button type="button" class="code-copy-btn">Copy</button>
+              </div>
+              <pre><code>{
+  "tokenLabel": "kleidi-kms-plugin",
+  "pin": "1234",
+  "path": "/usr/lib64/softhsm/libsofthsm.so"
+}</code></pre>
+            </div>
+          </section>
+
+          <section id="encryption-config" class="lip-section">
+            <div class="lip-sec-head">
+              <h2>5. Kubernetes EncryptionConfiguration</h2>
+              <span class="lip-sec-tag">--encryption-provider-config</span>
+            </div>
+            <div class="code-block">
+              <div class="code-head">
+                <span>yaml — /etc/kubernetes/enc/encryption-config.yaml</span>
+                <button type="button" class="code-copy-btn">Copy</button>
+              </div>
+              <pre><code>apiVersion: apiserver.config.k8s.io/v1
+kind: EncryptionConfiguration
+resources:
+  - resources:
+      - secrets
+    providers:
+      - kms:
+          apiVersion: v2
+          name: kleidi
+          endpoint: unix:///tmp/kleidi/kleidi-kms-plugin.socket
+          timeout: 3s
+      - identity: {}</code></pre>
+            </div>
+          </section>
+
+          <section id="upgrade" class="lip-section">
+            <div class="lip-sec-head">
+              <h2>6. Upgrading to Kleidi v2.0</h2>
+              <span class="lip-sec-tag">Recommended Path</span>
+            </div>
+            <p>
+              When upgrading from <code>v1.3.x</code> to <code>v2.0.0</code>, update host directory permissions to <code>65532:65532</code>, adjust SoftHSM config to include <code>activeKeyLabel</code> and <code>keyLabels</code>, and verify socket permissions if your <code>kube-apiserver</code> runs under a different UID (<code>-socket-mode=0600</code> vs. <code>0660</code>).
+            </p>
+            <div class="lip-links">
+              <a href="../v2/index.html#migration" class="lip-btn primary">View Full v2.0 Migration Guide</a>
+              <a href="https://github.com/beezy-dev/kleidi/tree/release-1.3" target="_blank" rel="noopener noreferrer" class="lip-btn">Browse release-1.3 Branch</a>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <footer class="lip-footer-wrap">
+      <div class="lip-statusbar">
+        <span class="sb-status">v1.x DOCS</span>
+        <span class="sb-center">kleidi.beezy.dev/v1 :: Maintenance Track (v1.3.x / release-1.3)</span>
+        <span class="sb-encoding">UTF-8</span>
+        <span class="sb-license">Apache-2.0 &middot; WCAG-AA</span>
+      </div>
+      <div class="term-cursor-line" aria-hidden="true">
+        <span>&gt;</span><span class="term-cursor"></span>
+      </div>
+    </footer>
+  </div>
+
+  <script src="../assets/site.js" defer></script>
+</body>
+
+</html>

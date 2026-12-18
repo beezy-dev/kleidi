@@ -30,6 +30,7 @@ More here: [Implementation](docs/architecture.md)
 * Container images: `make build` (`./prdContainerBuild.sh`)
 * Vulnerability scan: `make scan` (`grype dir:.`)
 * Kubernetes Helm & Kustomize lint/validation: `make test-k8s` (`./scripts/qa/test-k8s-manifests.sh`)
+* Docs site & package repo verification: `make test-site` (`python3 site/test_site.py`)
 * VM Resilience & DR QA (`.deb` / `.rpm` over SSH): [`./scripts/qa/run-vm-resilience-qa.sh`](scripts/qa/run-vm-resilience-qa.sh) ([Test Matrix](docs/resilience-dr-test-matrix.md))
 * Full E2E QA suite: `make qa` (`./scripts/qa/run-e2e-qa.sh`; needs `podman`, `kubectl`, `grype`, `swtpm`, network; writes `docs/qa/qa-<commit>.md`)
 * TPM 2.0 only E2E QA: `make qa-tpm2` (`./scripts/qa/run-tpm2-qa.sh`; needs only `go`, `swtpm`, `curl`)
@@ -37,6 +38,7 @@ More here: [Implementation](docs/architecture.md)
 
 # Deployments
 
+* **User Documentation & Signed APT/DNF Repo:** [https://kleidi.beezy.dev](https://kleidi.beezy.dev) (`v2.x` Latest, `v1.x` Maintenance, `/apt`, `/rpm`, source in [site/](site/))
 * [Kubernetes Deployment Guide (Helm, Kustomize & Static Pods)](docs/kubernetes.md), [Helm Chart](deploy/charts/kleidi/), and [Kustomize Overlays](deploy/kustomize/)
 * [`systemd` & Linux Packaging (`.deb` / `.rpm` / Immutable OS)](docs/systemd.md) & [deploy/systemd/](deploy/systemd/)
 * [Standalone Linux Mode & CLI (`kleidi.crypto.v1`)](docs/standalone.md)

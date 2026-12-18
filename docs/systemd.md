@@ -27,13 +27,46 @@ Kleidi `v2.0` supports running natively on Linux hosts under `systemd` (no conta
 
 ## Installation
 
-### Debian / Ubuntu (`.deb`)
+### Signed APT Repository (Debian / Ubuntu)
+
+```bash
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://kleidi.beezy.dev/gpg.asc | sudo tee /etc/apt/keyrings/kleidi.asc >/dev/null
+cat <<'EOF' | sudo tee /etc/apt/sources.list.d/kleidi.sources >/dev/null
+Types: deb
+URIs: https://kleidi.beezy.dev/apt
+Suites: stable
+Components: main
+Architectures: amd64 arm64
+Signed-By: /etc/apt/keyrings/kleidi.asc
+EOF
+sudo apt-get update && sudo apt-get install -y kleidi
+```
+
+### Signed DNF / YUM Repository (RHEL / Rocky / Alma / Fedora)
+
+```bash
+cat <<'EOF' | sudo tee /etc/yum.repos.d/kleidi.repo >/dev/null
+[kleidi]
+name=Kleidi Repository
+baseurl=https://kleidi.beezy.dev/rpm/$basearch
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://kleidi.beezy.dev/gpg.asc
+EOF
+sudo dnf install -y kleidi
+```
+
+### Direct Package Install (GitHub Releases)
+
+#### Debian / Ubuntu (`.deb`)
 
 ```bash
 sudo apt-get install -y ./kleidi_<version>_linux_amd64.deb
 ```
 
-### RHEL / Fedora (`.rpm`)
+#### RHEL / Fedora (`.rpm`)
 
 ```bash
 sudo dnf install -y ./kleidi_<version>_linux_amd64.rpm
@@ -55,8 +88,8 @@ sudo systemctl daemon-reload
 
 ### Package Distribution & Checksum Verification
 
-- **Current `v2.0.0` Distribution:** `.deb`, `.rpm`, and `.tar.gz` artifacts — along with `SHA256SUMS`, keyless Cosign signatures (`SHA256SUMS.sig` / `SHA256SUMS.pem`), and SPDX SBOMs — are published directly as **GitHub Release assets** (container images and the Helm chart are published via `ghcr.io`).
-- **Why not `apt` / `dnf` on GitHub Packages yet:** GitHub Packages supports OCI/Docker (`ghcr.io`), npm, Maven, Gradle, NuGet, and RubyGems, but does **not** natively host APT (`.deb`) or YUM/DNF (`.rpm`) package repositories. Supporting drop-in `/etc/apt/sources.list.d/kleidi.sources` and `/etc/yum.repos.d/kleidi.repo` feeds via either a GPG-signed GitHub Pages static repository or Cloudsmith OSS is tracked for `v2.1+` in [kleidiv2.md](../kleidiv2.md) (ADR-9).
+- **Current `v2.0.0` Distribution:** Native APT (`.deb`) and DNF/YUM (`.rpm`) package repositories are hosted as a GPG-signed static feed at [`https://kleidi.beezy.dev/packages/`](https://kleidi.beezy.dev/packages/) (`/apt`, `/rpm/$basearch`, `/gpg.asc`), generated alongside GitHub Release assets (`SHA256SUMS`, keyless Cosign signatures, and SPDX SBOMs). Container images and the Helm chart are published via `ghcr.io`.
+- **Why GitHub Pages instead of GitHub Packages:** GitHub Packages supports OCI/Docker (`ghcr.io`), npm, Maven, Gradle, NuGet, and RubyGems, but does **not** natively host APT or RPM repositories; publishing static GPG-signed metadata via `gh-pages` keeps everything inside GitHub with zero external vendor dependencies (see [kleidiv2.md](../kleidiv2.md) ADR-9).
 
 Verify downloaded release packages against `SHA256SUMS` and Cosign before installing:
 

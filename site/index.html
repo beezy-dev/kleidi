@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kleidi // KMSv2 &amp; Host Encryption Provider — beezy.dev</title>
+  <meta name="description" content="Kleidi user documentation (v2.x and v1.x) and signed APT/DNF Linux package repositories for TPM 2.0, HashiCorp Vault, and SoftHSM/PKCS#11.">
+
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://kleidi.beezy.dev/">
+  <meta property="og:title" content="Kleidi // KMSv2 &amp; Host Encryption Provider">
+  <meta property="og:description" content="User documentation for Kleidi v2.x (TPM 2.0, Vault, SoftHSM, systemd, Standalone CLI) and v1.x, plus signed APT &amp; RPM repositories.">
+  <meta name="twitter:card" content="summary">
+
+  <link rel="icon" type="image/png" href="images/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;0,800;1,700;1,800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+
+<body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <div class="term-window">
+    <header class="term-header site-header is-wide">
+      <div class="term-bar-top header-inner">
+        <div class="term-bar-left">
+          <div class="term-dots" aria-hidden="true">
+            <span class="term-dot term-dot-red"></span>
+            <span class="term-dot term-dot-amber"></span>
+            <span class="term-dot term-dot-green"></span>
+          </div>
+          <a href="index.html" class="term-cmd"><span class="term-cmd-prompt" aria-hidden="true">&gt;</span>./kleidi-docs</a>
+        </div>
+
+        <div class="header-actions">
+          <nav class="site-nav" aria-label="Primary">
+            <button class="menu-button" type="button" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
+              <span>Menu</span>
+            </button>
+            <ul id="site-menu" class="site-menu">
+              <li><a href="index.html" aria-current="page">Home</a></li>
+              <li><a href="v2/index.html">v2.x Docs</a></li>
+              <li><a href="v1/index.html">v1.x Docs</a></li>
+              <li><a href="packages/index.html">Packages</a></li>
+              <li><a href="https://github.com/beezy-dev/kleidi" target="_blank" rel="noopener noreferrer">GitHub</a></li>
+              <li><a href="https://beezy.dev/" target="_blank" rel="noopener noreferrer">beezy.dev</a></li>
+            </ul>
+          </nav>
+          <button type="button" id="a11y-badge" class="a11y-btn" aria-pressed="false">
+            <span id="a11y-badge-label">A11Y: WCAG-AA</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="version-strip">
+        <div class="version-links">
+          <span class="version-label">Docs Track:</span>
+          <a href="v2/index.html" class="version-pill">v2.x <span class="lip-badge lip-badge--active">v2.0.0 Latest</span></a>
+          <a href="v1/index.html" class="version-pill">v1.x <span class="lip-badge lip-badge--paused">v1.3.x Maintenance</span></a>
+        </div>
+        <span class="lip-sec-tag">module github.com/beezy-dev/kleidi/v2</span>
+      </div>
+      <div id="a11y-status" class="visually-hidden" aria-live="polite"></div>
+    </header>
+
+    <main id="main-content" class="term-body" tabindex="-1">
+      <section class="lip-hero" aria-labelledby="hero-title">
+        <div class="lip-stair" aria-hidden="true">
+          <span class="stair-step stair-1">KLEIDI</span>
+          <span class="stair-step stair-2">KMSv2</span>
+          <span class="stair-step stair-3">v2.0.0</span>
+        </div>
+
+        <div class="lip-hero-meta">
+          <h1 id="hero-title">Kleidi // KMSv2 &amp; Host Encryption Provider</h1>
+          <p class="lip-hero-sub">
+            Zero-trust envelope encryption for Kubernetes (`k8s.io/kms v0.37.4`) and standalone Linux hosts (`kleidi.crypto.v1`) backed by pure-Go TPM 2.0, HashiCorp Vault Transit, or SoftHSM/PKCS#11.
+          </p>
+          <div class="lip-links">
+            <a href="v2/index.html" class="lip-btn primary">Read v2.x Docs</a>
+            <a href="packages/index.html" class="lip-btn">APT &amp; RPM Repo</a>
+            <a href="v1/index.html" class="lip-btn">v1.x Docs (Maintenance)</a>
+          </div>
+        </div>
+      </section>
+
+      <div class="lip-dialog-band">
+        <div class="lip-dialog">
+          <div class="lip-dialog-prompt">&gt; mission // key custody without vendor lock-in</div>
+          <p>
+            Originally derived from Greek <strong>κλειδί</strong> ("key"), Kleidi protects Kubernetes <code>etcd</code> DEKs and host application secrets alike. Release <strong>v2.0</strong> delivers hardware-bound <strong>TPM 2.0</strong> with zero CGO, native <strong>systemd</strong> <code>.deb</code>/<code>.rpm</code> packages, standalone Linux encryption, hardened distroless containers, Helm &amp; Kustomize profiles, and full backward compatibility for <strong>HashiCorp Vault</strong> and <strong>PKCS#11</strong>.
+          </p>
+        </div>
+      </div>
+
+      <section class="lip-section" aria-labelledby="quick-install-heading">
+        <div class="lip-sec-head">
+          <h2 id="quick-install-heading">01 // Quick Install &amp; Deploy</h2>
+          <span class="lip-sec-tag">./install/v2.0.0</span>
+        </div>
+
+        <div class="lip-tabs" data-tabs="quick-install">
+          <div class="lip-tablist" role="tablist" data-tab-group="quick-install" aria-label="Kleidi installation methods">
+            <button type="button" role="tab" id="tab-apt" class="lip-tab" aria-selected="true" tabindex="0">APT (Debian/Ubuntu)</button>
+            <button type="button" role="tab" id="tab-rpm" class="lip-tab" aria-selected="false" tabindex="-1">DNF (RHEL/Fedora)</button>
+            <button type="button" role="tab" id="tab-helm" class="lip-tab" aria-selected="false" tabindex="-1">Helm / Kustomize</button>
+            <button type="button" role="tab" id="tab-cli" class="lip-tab" aria-selected="false" tabindex="-1">Standalone CLI</button>
+          </div>
+
+          <div class="lip-panels">
+            <div role="tabpanel" class="lip-tabpanel" data-panel-group="quick-install" aria-labelledby="tab-apt">
+              <div class="lip-box accent">
+                <div class="lip-box-meta">
+                  <span>Signed APT Repository (amd64 / arm64)</span>
+                  <span class="lip-badge lip-badge--active">https://kleidi.beezy.dev/apt</span>
+                </div>
+                <div class="code-block">
+                  <div class="code-head">
+                    <span>bash</span>
+                    <button type="button" class="code-copy-btn">Copy</button>
+                  </div>
+                  <pre><code>sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://kleidi.beezy.dev/gpg.asc | sudo tee /etc/apt/keyrings/kleidi.asc &gt;/dev/null
+cat &lt;&lt;'EOF' | sudo tee /etc/apt/sources.list.d/kleidi.sources &gt;/dev/null
+Types: deb
+URIs: https://kleidi.beezy.dev/apt
+Suites: stable
+Components: main
+Architectures: amd64 arm64
+Signed-By: /etc/apt/keyrings/kleidi.asc
+EOF
+sudo apt-get update &amp;&amp; sudo apt-get install -y kleidi</code></pre>
+                </div>
+                <div class="lip-links">
+                  <a href="packages/index.html" class="lip-btn">Full Package Repo Guide</a>
+                  <a href="v2/index.html#systemd" class="lip-btn">systemd Configuration</a>
+                </div>
+              </div>
+            </div>
+
+            <div role="tabpanel" class="lip-tabpanel" data-panel-group="quick-install" aria-labelledby="tab-rpm" hidden="until-found">
+              <div class="lip-box accent">
+                <div class="lip-box-meta">
+                  <span>Signed DNF / YUM Repository (x86_64 / aarch64)</span>
+                  <span class="lip-badge lip-badge--active">https://kleidi.beezy.dev/rpm</span>
+                </div>
+                <div class="code-block">
+                  <div class="code-head">
+                    <span>bash</span>
+                    <button type="button" class="code-copy-btn">Copy</button>
+                  </div>
+                  <pre><code>cat &lt;&lt;'EOF' | sudo tee /etc/yum.repos.d/kleidi.repo &gt;/dev/null
+[kleidi]
+name=Kleidi Repository
+baseurl=https://kleidi.beezy.dev/rpm/$basearch
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://kleidi.beezy.dev/gpg.asc
+EOF
+sudo dnf install -y kleidi</code></pre>
+                </div>
+                <div class="lip-links">
+                  <a href="packages/index.html" class="lip-btn">Full Package Repo Guide</a>
+                  <a href="v2/index.html#systemd" class="lip-btn">systemd Configuration</a>
+                </div>
+              </div>
+            </div>
+
+            <div role="tabpanel" class="lip-tabpanel" data-panel-group="quick-install" aria-labelledby="tab-helm" hidden="until-found">
+              <div class="lip-box accent">
+                <div class="lip-box-meta">
+                  <span>Kubernetes KMSv2 (Helm v3 + Kustomize v5)</span>
+                  <span class="lip-badge lip-badge--rd">Static Pod &amp; DaemonSet</span>
+                </div>
+                <div class="code-block">
+                  <div class="code-head">
+                    <span>bash</span>
+                    <button type="button" class="code-copy-btn">Copy</button>
+                  </div>
+                  <pre><code># DaemonSet install from GHCR OCI Helm registry
+helm upgrade --install kleidi oci://ghcr.io/beezy-dev/charts/kleidi \
+  --version 2.0.0 --namespace kube-system
+
+# Or render a cold-boot Static Pod manifest for kubeadm control planes
+helm template kleidi oci://ghcr.io/beezy-dev/charts/kleidi --version 2.0.0 \
+  --namespace kube-system --set deploymentMode=staticPod --set provider=tpm2 \
+  &gt; /etc/kubernetes/manifests/kleidi-kms-plugin.yaml</code></pre>
+                </div>
+                <div class="lip-links">
+                  <a href="v2/index.html#kubernetes" class="lip-btn">Kubernetes Deployment Guide</a>
+                </div>
+              </div>
+            </div>
+
+            <div role="tabpanel" class="lip-tabpanel" data-panel-group="quick-install" aria-labelledby="tab-cli" hidden="until-found">
+              <div class="lip-box accent">
+                <div class="lip-box-meta">
+                  <span>Standalone Linux gRPC &amp; CLI (kleidi.crypto.v1)</span>
+                  <span class="lip-badge lip-badge--active">Direct &amp; Daemon Modes</span>
+                </div>
+                <div class="code-block">
+                  <div class="code-head">
+                    <span>bash</span>
+                    <button type="button" class="code-copy-btn">Copy</button>
+                  </div>
+                  <pre><code># Encrypt &amp; decrypt via running daemon (-mode=standalone or -mode=both)
+kleidi-kms-plugin status  -socket=/run/kleidi/kleidi-kms-plugin.socket
+kleidi-kms-plugin encrypt -socket=/run/kleidi/kleidi-kms-plugin.socket -in app.env -out app.env.enc
+kleidi-kms-plugin decrypt -socket=/run/kleidi/kleidi-kms-plugin.socket -in app.env.enc -out app.env.dec</code></pre>
+                </div>
+                <div class="lip-links">
+                  <a href="v2/index.html#standalone" class="lip-btn">Standalone CLI Docs</a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="lip-section" aria-labelledby="matrix-heading">
+        <div class="lip-sec-head">
+          <h2 id="matrix-heading">02 // Provider Matrix</h2>
+          <span class="lip-sec-tag">./providers/comparison</span>
+        </div>
+
+        <div tabindex="0" role="region" aria-labelledby="provider-table-cap" class="table-wrapper">
+          <table class="data-table">
+            <caption id="provider-table-cap">Kleidi cryptographic backends across v2.x and v1.x releases</caption>
+            <thead>
+              <tr>
+                <th scope="col">Backend</th>
+                <th scope="col">Root of Trust</th>
+                <th scope="col">Build / Runtime</th>
+                <th scope="col">Key Rotation &amp; HA</th>
+                <th scope="col">Availability</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">TPM 2.0 (<code>tpm2</code>)</th>
+                <td data-label="Root of Trust">Hardware/vTPM SRK + sealed AES-256-GCM KEK (+ optional PCR 7)</td>
+                <td data-label="Build / Runtime">Pure Go (<code>CGO_ENABLED=0</code>), distroless or host <code>systemd</code></td>
+                <td data-label="Key Rotation &amp; HA">Versioned KEK rotation + <code>TPM2_Duplicate</code>/<code>Import</code> HA + PBKDF2 offline DR escrow</td>
+                <td data-label="Availability">v2.x only (Default)</td>
+              </tr>
+              <tr>
+                <th scope="row">HashiCorp Vault (<code>hvault</code>)</th>
+                <td data-label="Root of Trust">Vault Transit engine + Raft/Consul seal</td>
+                <td data-label="Build / Runtime">Pure Go (<code>CGO_ENABLED=0</code>), distroless or host <code>systemd</code></td>
+                <td data-label="Key Rotation &amp; HA">Transit <code>/rotate</code>, native HA, <code>cert</code> (live TLS reload), <code>approle</code>, <code>k8s</code> auth</td>
+                <td data-label="Availability">v1.x &amp; v2.x</td>
+              </tr>
+              <tr>
+                <th scope="row">SoftHSM / PKCS#11 (<code>softhsm</code>)</th>
+                <td data-label="Root of Trust">PKCS#11 token / hardware HSM</td>
+                <td data-label="Build / Runtime"><code>CGO_ENABLED=1</code> + <code>libsofthsm2</code> + <code>kleidi-kms-init</code></td>
+                <td data-label="Key Rotation &amp; HA"><code>v2.0</code> multi-label rotation (<code>activeKeyLabel</code> + <code>keyLabels</code>)</td>
+                <td data-label="Availability">v1.x &amp; v2.x</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="lip-section" aria-labelledby="tracks-heading">
+        <div class="lip-sec-head">
+          <h2 id="tracks-heading">03 // Documentation Tracks</h2>
+          <span class="lip-sec-tag">./releases/tracks</span>
+        </div>
+
+        <div class="lip-purple-grid">
+          <article class="lip-purple-card">
+            <div class="lip-purple-tag">[LATEST] v2.x SERIES</div>
+            <h3>Kleidi v2.0.0 User Guide</h3>
+            <p>
+              Primary release track featuring pure-Go TPM 2.0, multi-node HA, DR escrow, native <code>systemd</code> packages, hardened non-root containers (<code>65532:65532</code>), standalone Linux CLI, Vault AppRole + live TLS reload, and Helm/Kustomize deployment.
+            </p>
+            <div class="lip-links">
+              <a href="v2/index.html" class="lip-btn primary">Open v2.x Docs</a>
+              <a href="v2/index.html#migration" class="lip-btn">v1 → v2 Migration</a>
+            </div>
+          </article>
+
+          <article class="lip-purple-card">
+            <div class="lip-purple-tag">[MAINTENANCE] v1.x SERIES</div>
+            <h3>Kleidi v1.3.x User Guide</h3>
+            <p>
+              Maintenance track (<code>release-1.3</code> branch) receiving security &amp; CVE backports for legacy clusters using Vault Transit (<code>k8s</code> / mTLS <code>cert</code> auth) or single-key SoftHSMv2 containers on Go <code>1.27.5</code>.
+            </p>
+            <div class="lip-links">
+              <a href="v1/index.html" class="lip-btn">Open v1.x Docs</a>
+            </div>
+          </article>
+
+          <article class="lip-purple-card">
+            <div class="lip-purple-tag">[LINUX] APT / DNF / TARBALL</div>
+            <h3>Package Repository &amp; Cosign</h3>
+            <p>
+              Signed Debian/Ubuntu APT repo, RHEL/Rocky/Fedora DNF repo, immutable OS tarballs, GPG public key (<code>gpg.asc</code>), and Cosign keyless verification steps for GitHub Release artifacts.
+            </p>
+            <div class="lip-links">
+              <a href="packages/index.html" class="lip-btn">Repo Instructions</a>
+            </div>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <footer class="lip-footer-wrap">
+      <div class="lip-statusbar">
+        <span class="sb-status">DOCS</span>
+        <span class="sb-center">kleidi.beezy.dev :: beezy.dev Open Systems :: v2.x Latest &amp; v1.x Maintenance</span>
+        <span class="sb-encoding">UTF-8</span>
+        <span class="sb-license">Apache-2.0 &middot; WCAG-AA</span>
+      </div>
+      <div class="term-cursor-line" aria-hidden="true">
+        <span>&gt;</span><span class="term-cursor"></span>
+      </div>
+    </footer>
+  </div>
+
+  <script src="assets/site.js" defer></script>
+</body>
+
+</html>
