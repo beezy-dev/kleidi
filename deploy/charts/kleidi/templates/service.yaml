@@ -1,4 +1,7 @@
 {{- if and (eq .Values.deploymentMode "daemonset") .Values.metrics.enabled .Values.metrics.service.enabled -}}
+{{- if or (eq .Values.metrics.bindAddress "127.0.0.1") (eq .Values.metrics.bindAddress "localhost") (eq .Values.metrics.bindAddress "::1") -}}
+{{- fail "metrics.service.enabled=true requires metrics.bindAddress to be non-loopback (e.g., 0.0.0.0 or a node IP) so Prometheus can scrape the Service" -}}
+{{- end -}}
 apiVersion: v1
 kind: Service
 metadata:

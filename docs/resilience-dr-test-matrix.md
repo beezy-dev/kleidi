@@ -47,11 +47,17 @@ Executed once both the `.deb` (Ubuntu) and `.rpm` (RHEL/Rocky/Fedora) TPM 2.0 VM
 
 ## 3. Hardware TPM & Platform Policy Matrix (`HW-01` – `HW-04`)
 
-Executed on host TPM passthrough and physical nodes with hardware TPM 2.0 chips:
+Executed on host TPM passthrough and physical nodes with hardware TPM 2.0 chips.
+
+For non-destructive, zero-reboot verification of `HW-01` – `HW-03` directly on a workstation or server without touching pre-existing persistent SRKs, system packages, or UEFI PCR 7:
+
+```bash
+sudo ./scripts/qa/run-hw-tpm-qa.sh
+```
 
 | ID | Test Case | Procedure | Pass Criteria |
 | :--- | :--- | :--- | :--- |
-| **`HW-01`** | **Persistent Handle Inspection & Custom `srkHandle`** | Inspect `tpm2_getcap handles-persistent` before touching a physical TPM. Verify Kleidi refuses nothing unexpected and operates cleanly on a free custom handle (e.g. `0x81000081`) when `0x81000001` is already occupied. | Existing host SRK (`0x81000001`) is untouched; custom `srkHandle` initializes cleanly and persists across reboots. |
-| **`HW-02`** | **Physical Silicon Latency & Throughput Benchmark** | Run 100+ KMSv2 `Encrypt`/`Decrypt`/`Status` calls against physical `/dev/tpmrm0` and record min/p50/p95/max latencies. | Latencies recorded and added to [`docs/tpm2-evaluation.md`](tpm2-evaluation.md); stays well within Kubernetes KMSv2 `3s` timeout. |
-| **`HW-03`** | **Opt-In PCR Binding Drift & Recovery** | Seal a test key with `pcrPolicy.enabled: true` (PCR 16 or UEFI Secure Boot PCR 7), confirm decrypt succeeds, extend PCR (`tpm2_pcrextend`) or toggle Secure Boot state, observe clean unseal failure, then recover via `escrow-recover`. | TPM hardware rejects unseal on PCR mismatch (zero silent corruption); offline DR escrow restores access on replacement policy. |
-| **`HW-04`** | **OS / Kernel Upgrade + Reboot Verification** | Perform `apt upgrade` / `dnf update` updating kernel/initrd and reboot a physical node configured with default non-PCR-brittle policy (`pcrPolicy.enabled: false`). | `kleidi.service` auto-starts after kernel upgrade and decrypts all prior secrets with zero lockout. |
+| **`HW-01`** | **Persistent Handle Inspection & Custom `srkHandle`** | Inspect `TPM2_GetCapability` persistent handles before touching a physical TPM. Refuse if the dedicated test handle (default `0x81000081`) already exists; run full lifecycle (init, `Encrypt`, `Rotate`, `ExportEscrow`, `RecoverFromEscrow`) on that isolated handle and evict it cleanly on exit. | Existing host handles (e.g. `0x81000001`) are untouched; custom `srkHandle` operates cleanly and persistent handle table matches pre-test state after cleanup. |
+| **`HW-02`** | **Physical Silicon Latency & Throughput Benchmark** | Run `100` `Status()` (`TPM2_GetCapability`), `Encrypt()`, `Decrypt()`, `5` cold `Rotate()` / `NewServiceWithConfig()` unseals, and `20` KMSv2 gRPC full cycles against physical `/dev/tpmrm0`, recording min/p50/p95/avg/max latencies. | Latencies recorded in [`docs/qa/`](qa/) and [`docs/tpm2-evaluation.md`](tpm2-evaluation.md); stays well within Kubernetes KMSv2 `3s` timeout. |
+| **`HW-03`** | **Opt-In PCR Binding Drift & Recovery** | Seal a test key with `pcrPolicy.enabled: true` on debug PCR 16 (only if initially all-zero), confirm unseal succeeds, extend PCR 16 (`TPM2_PCRExtend`), confirm unseal fails, recover via `escrow-recover`, and reset PCR 16 (`TPM2_PCRReset`). | TPM hardware rejects unseal on PCR mismatch (zero silent corruption); offline DR escrow restores access; SHA-256 PCR 16 returns to all zeros on exit. |
+| **`HW-04`** | **OS / Kernel Upgrade + Reboot Verification** | Perform `apt upgrade` / `dnf update` updating kernel/initrd and reboot a dedicated physical node configured with default non-PCR-brittle policy (`pcrPolicy.enabled: false`). | `kleidi.service` auto-starts after kernel upgrade and decrypts all prior secrets with zero lockout. |

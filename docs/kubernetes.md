@@ -16,7 +16,7 @@ Choose the operational profile that matches your control-plane lifecycle:
 | **DaemonSet** (`deploymentMode=daemonset` or `overlays/daemonset/*`) | No (needs API server) | Managed control planes, GitOps workflows, or post-bootstrap clusters where `DaemonSet` scheduling (`node-role.kubernetes.io/control-plane`) and `ConfigMap`/`Secret` distribution are preferred. |
 
 > [!IMPORTANT]
-> Static Pods **must** read configuration from a host file (`/opt/kleidi/config.json`) rather than a Kubernetes `ConfigMap` or `Secret`. The Helm chart enforces this automatically and fails if `deploymentMode=staticPod` is combined with `config.source=configMap` or `secret`.
+> Static Pods **must** read configuration from a host file (`/opt/kleidi/config.json`) rather than a Kubernetes `ConfigMap` or `Secret`, and cannot use Vault Kubernetes ServiceAccount auth (`vault.authMethod=k8s`). The Helm chart enforces both guardrails automatically at template time.
 
 ## Host Prerequisites (`UID/GID 65532`)
 
@@ -46,11 +46,13 @@ helm template kleidi ./deploy/charts/kleidi \
   --set vault.authMethod=cert > /etc/kubernetes/manifests/kleidi-kms-plugin.yaml
 
 # DaemonSet with Vault Kubernetes auth + Prometheus metrics Service/ServiceMonitor
+# Note: metrics.bindAddress must be non-loopback (e.g. 0.0.0.0) when metrics.service.enabled=true
 helm upgrade --install kleidi ./deploy/charts/kleidi \
   --namespace kube-system \
   --set provider=hvault \
   --set vault.authMethod=k8s \
   --set vault.address=https://vault.example.com:8200 \
+  --set metrics.bindAddress=0.0.0.0 \
   --set metrics.service.enabled=true \
   --set metrics.serviceMonitor.enabled=true
 ```

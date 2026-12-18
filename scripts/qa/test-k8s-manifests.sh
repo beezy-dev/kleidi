@@ -117,9 +117,14 @@ assert len(containers) >= 1, f"{label}: missing containers"
 for c in containers + init_containers:
     cname = c["name"]
     csec = c.get("securityContext", {})
-    assert csec.get("allowPrivilegeEscalation") is False, (
-        f"{label}: container {cname} allowPrivilegeEscalation != false"
-    )
+    if csec.get("privileged") is True:
+        assert csec.get("allowPrivilegeEscalation") is not False, (
+            f"{label}: container {cname} privileged=true conflicts with allowPrivilegeEscalation=false"
+        )
+    else:
+        assert csec.get("allowPrivilegeEscalation") is False, (
+            f"{label}: container {cname} allowPrivilegeEscalation != false"
+        )
     assert csec.get("readOnlyRootFilesystem") is True, (
         f"{label}: container {cname} readOnlyRootFilesystem != true"
     )
@@ -198,8 +203,12 @@ helm template kleidi "${CHART_DIR}" -n kube-system \
   | verify_manifests "helm:softhsm-staticpod" Pod softhsm "hsm-v2.0.0" false true true kmsv2 false "" "DaemonSet,ConfigMap,Secret"
 
 helm template kleidi "${CHART_DIR}" -n kube-system \
-  --set mode=both --set metrics.service.enabled=true --set metrics.serviceMonitor.enabled=true \
+  --set mode=both --set metrics.bindAddress=0.0.0.0 --set metrics.service.enabled=true --set metrics.serviceMonitor.enabled=true \
   | verify_manifests "helm:metrics-servicemonitor" DaemonSet tpm2 "pure-v2.0.0" false false true both false "Service,ServiceMonitor"
+
+helm template kleidi "${CHART_DIR}" -n kube-system \
+  --set provider=tpm2 --set tpm2.privileged=true \
+  | verify_manifests "helm:tpm2-privileged-ds" DaemonSet tpm2 "pure-v2.0.0" false false true kmsv2 false "ServiceAccount,ConfigMap" "Secret,Pod"
 
 helm template kleidi "${CHART_DIR}" -n kube-system \
   --set metrics.enabled=false \
@@ -209,6 +218,8 @@ echo "=== Helm negative schema & guardrail checks ==="
 for neg_args in \
   "--set provider=bogus" \
   "--set deploymentMode=staticPod --set config.source=configMap" \
+  "--set deploymentMode=staticPod --set provider=hvault --set vault.authMethod=k8s" \
+  "--set metrics.service.enabled=true" \
   "--set socket.mode=0777"; do
   # shellcheck disable=SC2086
   if helm template kleidi "${CHART_DIR}" ${neg_args} >/dev/null 2>&1; then

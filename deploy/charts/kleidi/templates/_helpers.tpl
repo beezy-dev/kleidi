@@ -91,6 +91,9 @@ Resolve config source ("hostPath", "configMap", or "secret") and guard cold-boot
 */}}
 {{- define "kleidi.configSource" -}}
 {{- if eq .Values.deploymentMode "staticPod" -}}
+{{- if and (eq .Values.provider "hvault") (eq .Values.vault.authMethod "k8s") -}}
+{{- fail "deploymentMode=staticPod cannot use vault.authMethod=k8s because static pods boot before kube-apiserver and have no ServiceAccount token; use vault.authMethod=cert or approle" -}}
+{{- end -}}
 {{- if or (eq .Values.config.source "configMap") (eq .Values.config.source "secret") -}}
 {{- fail "deploymentMode=staticPod cannot use config.source=configMap or secret because static pods boot before kube-apiserver; use config.source=hostPath or auto" -}}
 {{- end -}}
@@ -283,6 +286,7 @@ containers:
     {{- $ctrSec := deepCopy .Values.securityContext -}}
     {{- if and (eq .Values.provider "tpm2") .Values.tpm2.privileged -}}
     {{- $_ := set $ctrSec "privileged" true -}}
+    {{- $_ := set $ctrSec "allowPrivilegeEscalation" true -}}
     {{- end }}
     securityContext:
       {{- toYaml $ctrSec | nindent 6 }}

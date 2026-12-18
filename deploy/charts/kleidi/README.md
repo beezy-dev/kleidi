@@ -61,6 +61,10 @@ helm upgrade --install kleidi ./deploy/charts/kleidi \
   --set softhsm.pin="super-secret-pin"
 ```
 
-Note: When `provider=softhsm` and `config.source=auto`, the chart automatically stores `config.json` (which contains the HSM PIN) in a `Secret` rather than a `ConfigMap`.
+Note:
+- When `provider=softhsm` and `config.source=auto`, the chart automatically stores `config.json` (which contains the HSM PIN) in a `Secret` rather than a `ConfigMap`.
+- When `deploymentMode=staticPod`, the chart rejects `config.source=configMap|secret` and `vault.authMethod=k8s` to preserve cold-boot safety.
+- When `metrics.service.enabled=true`, set `metrics.bindAddress` to a non-loopback address (e.g., `0.0.0.0`) so Prometheus can scrape the ClusterIP Service.
+- When `tpm2.privileged=true`, the chart automatically sets `allowPrivilegeEscalation: true` so the rendered `SecurityContext` passes Kubernetes API validation.
 
 See [values.yaml](values.yaml) and [docs/kubernetes.md](../../../docs/kubernetes.md) for full configuration details and host prerequisite commands (`UID/GID 65532`).

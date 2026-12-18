@@ -161,6 +161,7 @@ sudo dnf install -y kleidi</code></pre>
               <pre><code>VERSION=2.0.0
 ARCH=amd64
 curl -LO "https://github.com/beezy-dev/kleidi/releases/download/v${VERSION}/kleidi_${VERSION}_linux_${ARCH}.tar.gz"
+mkdir -p /tmp/kleidi-pkg
 tar -xzf "kleidi_${VERSION}_linux_${ARCH}.tar.gz" -C /tmp/kleidi-pkg
 sudo install -m 0755 /tmp/kleidi-pkg/kleidi-kms-plugin /usr/local/bin/kleidi-kms-plugin
 sudo install -m 0644 /tmp/kleidi-pkg/deploy/systemd/kleidi.sysusers /etc/sysusers.d/kleidi.conf

@@ -231,9 +231,11 @@ jobs:
           PUSH_OUT="$(helm push "${{ steps.chart.outputs.tgz }}" "oci://ghcr.io/${OWNER_LOWER}/charts" 2>&1)"
           echo "$PUSH_OUT"
           DIGEST="$(echo "$PUSH_OUT" | awk '/Digest:/ {print $2}' | tail -n 1)"
-          if [ -n "$DIGEST" ]; then
-            cosign sign --yes "ghcr.io/${OWNER_LOWER}/charts/kleidi@${DIGEST}"
+          if [ -z "$DIGEST" ]; then
+            echo "ERROR: failed to extract OCI chart digest from helm push output" >&2
+            exit 1
           fi
+          cosign sign --yes "ghcr.io/${OWNER_LOWER}/charts/kleidi@${DIGEST}"
           gh release upload "${GITHUB_REF_NAME}" "${{ steps.chart.outputs.tgz }}" --clobber
 
   release-pkg-repo:
@@ -241,6 +243,9 @@ jobs:
     needs: release-packages
     permissions:
       contents: write
+    concurrency:
+      group: gh-pages
+      cancel-in-progress: false
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -274,7 +279,11 @@ jobs:
           fi
 
           PUBLISH_PAGES=false
-          if [ "$IS_STABLE_RELEASE" = "true" ] && [ -n "$GPG_PRIVATE_KEY" ]; then
+          if [ "$IS_STABLE_RELEASE" = "true" ]; then
+            if [ -z "$GPG_PRIVATE_KEY" ]; then
+              echo "ERROR: GPG_PRIVATE_KEY secret must be configured for stable release ${GITHUB_REF_NAME}" >&2
+              exit 1
+            fi
             printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
             PUBLISH_PAGES=true
           else

@@ -104,32 +104,43 @@ mkdir -p "${OUTPUT_DIR}/apt/dists/stable/main/binary-arm64"
 mkdir -p "${OUTPUT_DIR}/rpm/x86_64" "${OUTPUT_DIR}/rpm/aarch64"
 
 if [ -n "$EXISTING_DIR" ] && [ -d "$EXISTING_DIR" ]; then
-  if [ -d "${EXISTING_DIR}/apt/pool/main" ]; then
-    find "${EXISTING_DIR}/apt/pool/main" -maxdepth 1 -type f -name '*.deb' -exec cp -n {} "${OUTPUT_DIR}/apt/pool/main/" \;
-  fi
-  for rarch in x86_64 aarch64; do
-    if [ -d "${EXISTING_DIR}/rpm/${rarch}" ]; then
-      find "${EXISTING_DIR}/rpm/${rarch}" -maxdepth 1 -type f -name '*.rpm' -exec cp -n {} "${OUTPUT_DIR}/rpm/${rarch}/" \;
+  EXISTING_REAL="$(cd "$EXISTING_DIR" && pwd -P)"
+  OUTPUT_REAL="$(cd "$OUTPUT_DIR" && pwd -P)"
+  if [ "$EXISTING_REAL" != "$OUTPUT_REAL" ]; then
+    if [ -d "${EXISTING_DIR}/apt/pool/main" ]; then
+      find "${EXISTING_DIR}/apt/pool/main" -maxdepth 1 -type f -name '*.deb' -exec cp -n {} "${OUTPUT_DIR}/apt/pool/main/" \;
     fi
-  done
+    for rarch in x86_64 aarch64; do
+      if [ -d "${EXISTING_DIR}/rpm/${rarch}" ]; then
+        find "${EXISTING_DIR}/rpm/${rarch}" -maxdepth 1 -type f -name '*.rpm' -exec cp -n {} "${OUTPUT_DIR}/rpm/${rarch}/" \;
+      fi
+    done
+  fi
 fi
 
 # Copy newly built packages
 find "$PACKAGES_DIR" -type f -name '*.deb' -exec cp -f {} "${OUTPUT_DIR}/apt/pool/main/" \;
 
+NEW_RPMS=()
 if [ "$APT_ONLY" = "false" ]; then
   while IFS= read -r -d '' rpmf; do
     base="$(basename "$rpmf")"
     case "$base" in
       *_amd64.rpm|*.x86_64.rpm)
-        cp -f "$rpmf" "${OUTPUT_DIR}/rpm/x86_64/${base}"
+        dest="${OUTPUT_DIR}/rpm/x86_64/${base}"
+        cp -f "$rpmf" "$dest"
+        NEW_RPMS+=("$dest")
         ;;
       *_arm64.rpm|*.aarch64.rpm)
-        cp -f "$rpmf" "${OUTPUT_DIR}/rpm/aarch64/${base}"
+        dest="${OUTPUT_DIR}/rpm/aarch64/${base}"
+        cp -f "$rpmf" "$dest"
+        NEW_RPMS+=("$dest")
         ;;
       *)
         echo "WARN: unrecognized RPM arch filename: $base (copying to x86_64)" >&2
-        cp -f "$rpmf" "${OUTPUT_DIR}/rpm/x86_64/${base}"
+        dest="${OUTPUT_DIR}/rpm/x86_64/${base}"
+        cp -f "$rpmf" "$dest"
+        NEW_RPMS+=("$dest")
         ;;
     esac
   done < <(find "$PACKAGES_DIR" -type f -name '*.rpm' -print0)
@@ -151,6 +162,7 @@ echo "==> Generating APT repository metadata"
   done
 
   cd "${OUTPUT_DIR}/apt/dists/stable"
+  rm -f Release Release.gpg InRelease Release.tmp
   apt-ftparchive \
     -o APT::FTPArchive::Release::Origin="beezy.dev" \
     -o APT::FTPArchive::Release::Label="Kleidi" \
@@ -159,8 +171,8 @@ echo "==> Generating APT repository metadata"
     -o APT::FTPArchive::Release::Architectures="amd64 arm64" \
     -o APT::FTPArchive::Release::Components="main" \
     -o APT::FTPArchive::Release::Description="Kleidi KMSv2 Provider Plugin APT Repository" \
-    release . > Release.tmp
-  mv Release.tmp Release
+    release . > "${WORK_TMP}/Release.tmp"
+  mv "${WORK_TMP}/Release.tmp" Release
 
   if [ "$UNSIGNED" = "false" ]; then
     "${GPG_COMMON[@]}" --detach-sign --armor -o Release.gpg Release
@@ -171,31 +183,29 @@ echo "==> Generating APT repository metadata"
 # Build and sign RPM repository
 if [ "$APT_ONLY" = "false" ]; then
   echo "==> Generating RPM repository metadata"
+  if [ "$UNSIGNED" = "false" ] && [ "${#NEW_RPMS[@]}" -gt 0 ] && command -v rpmsign >/dev/null 2>&1; then
+    GPG_BIN="$(command -v gpg)"
+    GPG_WRAPPER="${WORK_TMP}/gpg-rpm-wrapper.sh"
+    {
+      printf '#!/usr/bin/env bash\n'
+      if [ -n "$PASS_FILE" ]; then
+        printf 'exec "%s" --batch --no-tty --pinentry-mode loopback --passphrase-file "%s" "$@"\n' "$GPG_BIN" "$PASS_FILE"
+      else
+        printf 'exec "%s" --batch --no-tty --pinentry-mode loopback "$@"\n' "$GPG_BIN"
+      fi
+    } > "$GPG_WRAPPER"
+    chmod 0700 "$GPG_WRAPPER"
+    for rpmf in "${NEW_RPMS[@]}"; do
+      rpmsign --define "_signature gpg" \
+        --define "_gpg_name ${GPG_KEY_ID}" \
+        --define "__gpg ${GPG_WRAPPER}" \
+        --addsign "$rpmf"
+    done
+  fi
+
   for rarch in x86_64 aarch64; do
     rdir="${OUTPUT_DIR}/rpm/${rarch}"
     mkdir -p "$rdir"
-    if [ "$UNSIGNED" = "false" ] && command -v rpmsign >/dev/null 2>&1; then
-      if find "$rdir" -maxdepth 1 -type f -name '*.rpm' | grep -q .; then
-        GPG_BIN="$(command -v gpg)"
-        GPG_WRAPPER="${WORK_TMP}/gpg-rpm-wrapper.sh"
-        {
-          printf '#!/usr/bin/env bash\n'
-          if [ -n "$PASS_FILE" ]; then
-            printf 'exec "%s" --batch --no-tty --pinentry-mode loopback --passphrase-file "%s" "$@"\n' "$GPG_BIN" "$PASS_FILE"
-          else
-            printf 'exec "%s" --batch --no-tty --pinentry-mode loopback "$@"\n' "$GPG_BIN"
-          fi
-        } > "$GPG_WRAPPER"
-        chmod 0700 "$GPG_WRAPPER"
-        while IFS= read -r -d '' rpmf; do
-          rpmsign --define "_signature gpg" \
-            --define "_gpg_name ${GPG_KEY_ID}" \
-            --define "__gpg ${GPG_WRAPPER}" \
-            --addsign "$rpmf"
-        done < <(find "$rdir" -maxdepth 1 -type f -name '*.rpm' -print0)
-      fi
-    fi
-
     createrepo_c --update "$rdir"
     if [ "$UNSIGNED" = "false" ]; then
       "${GPG_COMMON[@]}" --detach-sign --armor -o "${rdir}/repodata/repomd.xml.asc" "${rdir}/repodata/repomd.xml"

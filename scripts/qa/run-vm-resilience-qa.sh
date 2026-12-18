@@ -576,7 +576,11 @@ fi
 if OUT="$(rssh "
   set -e
   if printf '%s' '${MAC_ENGINE}' | grep -q '^selinux:'; then
-    DENIALS=\$(sudo ausearch --input-logs -m avc -ts recent </dev/null 2>/dev/null | grep -c kleidi || true)
+    if command -v ausearch >/dev/null 2>&1; then
+      DENIALS=\$(sudo ausearch --input-logs -m avc -ts recent </dev/null 2>/dev/null | grep -c kleidi || true)
+    else
+      DENIALS=\$(sudo journalctl -k --since '15 minutes ago' --no-pager 2>/dev/null | grep -i 'avc:.*denied' | grep -c kleidi || true)
+    fi
     test \"\$DENIALS\" -eq 0
     echo \"selinux_denials=0\"
   else
