@@ -16,7 +16,7 @@ import "github.com/beezy-dev/kleidi/..."
 import "github.com/beezy-dev/kleidi/v2/..."
 ```
 
-CLI binary invocations and flags remain backward compatible with `v1.3.x` (`-listen`, `-provider`, `-configfile`, `-debugmode`), with new optional flags (`-mode`, `-socket-mode`, `-metrics-addr`).
+CLI binary invocations and flags remain backward compatible with `v1.3.x` (`-listen`, `-provider`, `-configfile`, `-debugmode`), with new optional flags (`-mode`, `-socket-mode`, `-metrics-addr`, `-otlp-endpoint`, `-otlp-protocol`, `-otlp-insecure`).
 
 ---
 

@@ -46,6 +46,9 @@ func main() {
 		providerService    = flag.String("provider", "softhsm", "KMS provider to connect to (hvault, softhsm, tpm, tpm2)")
 		providerConfigFile = flag.String("configfile", "/opt/kleidi/config.json", "Provider config file path")
 		metricsAddr        = flag.String("metrics-addr", "", "Optional HTTP listen address for Prometheus /metrics and /healthz (e.g. 127.0.0.1:9090)")
+		otlpEndpoint       = flag.String("otlp-endpoint", "", "Optional OTLP trace collector endpoint (e.g. 127.0.0.1:4317 or http://127.0.0.1:4318; falls back to OTEL_EXPORTER_OTLP_ENDPOINT)")
+		otlpProtocol       = flag.String("otlp-protocol", "", "OTLP trace protocol: grpc or http (default: grpc or OTEL_EXPORTER_OTLP_PROTOCOL)")
+		otlpInsecure       = flag.Bool("otlp-insecure", false, "Disable TLS for OTLP trace export (inferred automatically for http:// endpoints)")
 		debugMode          = flag.Bool("debugmode", false, "Enable debug mode")
 	)
 
@@ -85,13 +88,17 @@ func main() {
 	}
 
 	cfg := utils.RunConfig{
-		ListenAddr:  addr,
-		SocketMode:  socketMode,
-		Mode:        mode,
-		Provider:    provider,
-		ConfigFile:  providerConfig,
-		MetricsAddr: *metricsAddr,
-		Debug:       *debugMode,
+		ListenAddr:   addr,
+		SocketMode:   socketMode,
+		Mode:         mode,
+		Provider:     provider,
+		ConfigFile:   providerConfig,
+		MetricsAddr:  *metricsAddr,
+		OTLPEndpoint: *otlpEndpoint,
+		OTLPProtocol: *otlpProtocol,
+		OTLPInsecure: *otlpInsecure,
+		Version:      kleidiVersion,
+		Debug:        *debugMode,
 	}
 
 	if err := utils.StartProvider(cfg); err != nil {

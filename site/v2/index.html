@@ -91,7 +91,7 @@
             </p>
             <ul class="docs-list">
               <li><strong>Unified gRPC Server (<code>-mode=kmsv2|standalone|both</code>):</strong> Serves Kubernetes KMSv2 (<code>k8s.io/kms v0.37.4</code>) and/or <code>kleidi.crypto.v1.CryptoService</code> over Unix socket with validated permissions (<code>0600</code> default, <code>0660</code> optional).</li>
-              <li><strong>Observability &amp; Resilience:</strong> Optional <code>-metrics-addr=127.0.0.1:9090</code> exposes Prometheus <code>/metrics</code> and live provider-backed <code>/healthz</code>, OpenTelemetry <code>otelgrpc</code> tracing, non-fatal <code>Status()</code>, a 10s socket watchdog, and <code>systemd</code> <code>sd_notify</code> (<code>READY=1</code> / <code>STOPPING=1</code>).</li>
+              <li><strong>Observability &amp; Resilience:</strong> Optional <code>-metrics-addr=127.0.0.1:9090</code> exposes Prometheus <code>/metrics</code> and live provider-backed <code>/healthz</code>; OpenTelemetry <code>otelgrpc</code> propagates W3C Trace Context with optional OTLP gRPC/HTTP export (<code>-otlp-endpoint</code>, <code>-otlp-protocol=grpc|http</code>, <code>-otlp-insecure</code>, or <code>OTEL_EXPORTER_OTLP_*</code>); non-fatal <code>Status()</code>, a 10s socket watchdog, and <code>systemd</code> <code>sd_notify</code> (<code>READY=1</code> / <code>STOPPING=1</code>).</li>
               <li><strong>OCI Images (Non-Root <code>65532:65532</code>):</strong> <code>ghcr.io/beezy-dev/kleidi-kms-plugin:pure-v2.0.0</code> (~21 MB distroless for <code>tpm2</code> and <code>hvault</code>) and <code>:hsm-v2.0.0</code> + <code>kleidi-kms-init:hsm-v2.0.0</code> for <code>softhsm</code>.</li>
             </ul>
           </section>
