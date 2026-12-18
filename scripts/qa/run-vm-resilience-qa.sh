@@ -199,20 +199,33 @@ CFG
     sudo chown root:kleidi /etc/kleidi/config.json
     sudo chmod 0640 /etc/kleidi/config.json
   fi
-  if ! sudo test -f /etc/kleidi/kleidi.env || ! sudo grep -q 'KLEIDI_PROVIDER=tpm2' /etc/kleidi/kleidi.env; then
+  if ! sudo test -f /etc/kleidi/kleidi.env \
+    || ! sudo grep -q '^KLEIDI_PROVIDER=tpm2' /etc/kleidi/kleidi.env \
+    || ! sudo grep -q '^KLEIDI_EXTRA_ARGS=.*-mode=both.*-metrics-addr=' /etc/kleidi/kleidi.env \
+    || ! sudo grep -q '^KLEIDI_TPM_AUTH=' /etc/kleidi/kleidi.env; then
     cat <<'ENVF' | sudo tee /etc/kleidi/kleidi.env >/dev/null
 KLEIDI_PROVIDER=tpm2
 KLEIDI_CONFIGFILE=/etc/kleidi/config.json
 KLEIDI_LISTEN=unix:///run/kleidi/kleidi-kms-plugin.socket
 KLEIDI_SOCKET_MODE=0660
-KLEIDI_EXTRA_ARGS=-mode=both -metrics-addr=127.0.0.1:9090
+KLEIDI_EXTRA_ARGS=-mode=both -metrics-addr=127.0.0.1:19090
 KLEIDI_TPM_AUTH=kleidi-vm-qa-auth-2026
 ENVF
     sudo chown root:kleidi /etc/kleidi/kleidi.env
     sudo chmod 0640 /etc/kleidi/kleidi.env
+    sudo systemctl reset-failed kleidi.service >/dev/null 2>&1 || true
+    sudo systemctl enable --now kleidi.service
+    sudo systemctl restart kleidi.service
+  else
+    # Avoid Cockpit (:9090 on RHEL/Fedora Server) if kleidi is stopped and :9090 is already bound.
+    if ! sudo systemctl is-active --quiet kleidi.service \
+       && sudo grep -q '^KLEIDI_EXTRA_ARGS=.*-metrics-addr=127\.0\.0\.1:9090' /etc/kleidi/kleidi.env \
+       && ss -lnt | grep -q ':9090 '; then
+      sudo sed -i 's|-metrics-addr=127\.0\.0\.1:9090|-metrics-addr=127.0.0.1:19090|' /etc/kleidi/kleidi.env
+    fi
+    sudo systemctl reset-failed kleidi.service >/dev/null 2>&1 || true
+    sudo systemctl enable --now kleidi.service
   fi
-  sudo systemctl reset-failed kleidi.service >/dev/null 2>&1 || true
-  sudo systemctl enable --now kleidi.service
 "
 
 # Read configured socket & auth env from VM for consistent helper invocation
@@ -220,16 +233,19 @@ VM_CFG="$(rssh '
   set -e
   LISTEN_VAL="$(sudo awk -F= '\''/^KLEIDI_LISTEN=/{print $2}'\'' /etc/kleidi/kleidi.env | tail -n 1)"
   SOCK_VAL="${LISTEN_VAL#unix://}"
-  AUTH_VAL="$(sudo awk -F= '\''/^KLEIDI_TPM_AUTH=/{sub(/^KLEIDI_TPM_AUTH=/, ""); print}'\'' /etc/kleidi/kleidi.env | tail -n 1)"
+  EXTRA_VAL="$(sudo awk -F= '\''/^KLEIDI_EXTRA_ARGS=/{sub(/^KLEIDI_EXTRA_ARGS=/, ""); print}'\'' /etc/kleidi/kleidi.env | tail -n 1)"
+  METRICS_VAL="$(printf "%s\n" "$EXTRA_VAL" | sed -n "s/.*-metrics-addr=\([^ ]*\).*/\1/p")"
   CFG_VAL="$(sudo awk -F= '\''/^KLEIDI_CONFIGFILE=/{print $2}'\'' /etc/kleidi/kleidi.env | tail -n 1)"
   KEYDIR_VAL="$(sudo python3 -c "import json; print(json.load(open(\"${CFG_VAL:-/etc/kleidi/config.json}\")).get(\"keyDir\",\"/var/lib/kleidi/tpm2/keys\"))")"
   PKG_VER="$(dpkg-query -W -f="\${Version}" kleidi 2>/dev/null || rpm -q --qf "%{VERSION}-%{RELEASE}" kleidi 2>/dev/null || echo unknown)"
   echo "SOCK_PATH=${SOCK_VAL:-/run/kleidi/kleidi-kms-plugin.socket}"
+  echo "METRICS_ADDR=${METRICS_VAL:-127.0.0.1:19090}"
   echo "CFG_PATH=${CFG_VAL:-/etc/kleidi/config.json}"
   echo "KEYDIR=${KEYDIR_VAL}"
   echo "PKG_VER=${PKG_VER}"
 ')"
 SOCK_PATH="$(printf '%s\n' "$VM_CFG" | awk -F= '$1=="SOCK_PATH"{print $2}')"
+METRICS_ADDR="$(printf '%s\n' "$VM_CFG" | awk -F= '$1=="METRICS_ADDR"{print $2}')"
 CFG_PATH="$(printf '%s\n' "$VM_CFG" | awk -F= '$1=="CFG_PATH"{print $2}')"
 KEYDIR="$(printf '%s\n' "$VM_CFG" | awk -F= '$1=="KEYDIR"{print $2}')"
 PKG_VER="$(printf '%s\n' "$VM_CFG" | awk -F= '$1=="PKG_VER"{print $2}')"
@@ -244,14 +260,14 @@ ESCROW_FILE="/var/tmp/kleidi-res-escrow.json"
 if OUT="$(rssh "
   set -e
   sudo systemctl is-active --quiet kleidi.service
-  test \"\$(curl -fsS http://127.0.0.1:9090/healthz)\" = 'ok'
+  test \"\$(curl -fsS http://${METRICS_ADDR}/healthz)\" = 'ok'
   sudo '${REMOTE_KMSCLIENT}' -socket='${SOCK_PATH}' -mode=full >/dev/null
   printf 'kleidi-resilience-baseline-secret-%s\n' '${SHORT_SHA}' > '${BASE_PLAIN}'
   sudo /usr/bin/kleidi-kms-plugin status -socket='${SOCK_PATH}'
   sudo /usr/bin/kleidi-kms-plugin encrypt -socket='${SOCK_PATH}' -in '${BASE_PLAIN}' -out '${BASE_ENV}'
   sudo /usr/bin/kleidi-kms-plugin decrypt -socket='${SOCK_PATH}' -in '${BASE_ENV}' -out /var/tmp/kleidi-res-base.dec
   sudo cmp -s '${BASE_PLAIN}' /var/tmp/kleidi-res-base.dec
-  curl -fsS http://127.0.0.1:9090/metrics | grep -q 'kleidi_kms_provider_healthy{provider=\"tpm2\"} 1'
+  curl -fsS http://${METRICS_ADDR}/metrics | grep -q 'kleidi_kms_provider_healthy{provider=\"tpm2\"} 1'
 ")"; then
   ACTIVE_KID="$(printf '%s\n' "$OUT" | awk -F'key_id=' 'NF>1{print $2}' | head -n 1)"
   record_result "RES-01" "Baseline Health, KMSv2 Contract & Metrics" "PASS" "Active key \`${ACTIVE_KID}\`, KMSv2 full contract, CLI roundtrip, and Prometheus metrics healthy"
@@ -269,7 +285,7 @@ if OUT="$(rssh "
   for _ in \$(seq 1 35); do
     sleep 1
     CUR_PID=\$(systemctl show -p MainPID --value kleidi.service)
-    if [ \"\$CUR_PID\" != \"0\" ] && [ \"\$CUR_PID\" != \"\$OLD_PID\" ] && sudo test -S '${SOCK_PATH}' && curl -fsS http://127.0.0.1:9090/healthz >/dev/null 2>&1; then
+    if [ \"\$CUR_PID\" != \"0\" ] && [ \"\$CUR_PID\" != \"\$OLD_PID\" ] && sudo test -S '${SOCK_PATH}' && curl -fsS http://${METRICS_ADDR}/healthz >/dev/null 2>&1; then
       NEW_PID=\$CUR_PID
       RECOVERED=true
       break
@@ -324,7 +340,7 @@ if OUT="$(rssh "
   for _ in \$(seq 1 20); do
     sleep 1
     CUR_PID=\$(systemctl show -p MainPID --value kleidi.service)
-    if [ \"\$CUR_PID\" != \"0\" ] && [ \"\$CUR_PID\" != \"\$OLD_PID\" ] && sudo test -S '${SOCK_PATH}' && curl -fsS http://127.0.0.1:9090/healthz >/dev/null 2>&1; then
+    if [ \"\$CUR_PID\" != \"0\" ] && [ \"\$CUR_PID\" != \"\$OLD_PID\" ] && sudo test -S '${SOCK_PATH}' && curl -fsS http://${METRICS_ADDR}/healthz >/dev/null 2>&1; then
       NEW_PID=\$CUR_PID
       RECOVERED=true
       break
@@ -468,7 +484,7 @@ if OUT="$(rssh "
   restore_env
   trap - EXIT
   sudo systemctl is-active --quiet kleidi.service
-  test \"\$(curl -fsS http://127.0.0.1:9090/healthz)\" = 'ok'
+  test \"\$(curl -fsS http://${METRICS_ADDR}/healthz)\" = 'ok'
   sudo /usr/bin/kleidi-kms-plugin decrypt -socket='${SOCK_PATH}' -in '${BASE_ENV}' -out /var/tmp/kleidi-res-r07.dec
   sudo cmp -s '${BASE_PLAIN}' /var/tmp/kleidi-res-r07.dec
 ")"; then
@@ -487,7 +503,7 @@ if OUT="$(rssh "
   BG_LOAD=\$!
   HPASS=true
   for _ in 1 2 3; do
-    test \"\$(curl -fsS http://127.0.0.1:9090/healthz)\" = 'ok' || HPASS=false
+    test \"\$(curl -fsS http://${METRICS_ADDR}/healthz)\" = 'ok' || HPASS=false
     sleep 0.1
   done
   NEW_KID=\$(sudo -u kleidi env KLEIDI_TPM_AUTH=\"\$AUTH\" /usr/bin/kleidi-kms-plugin tpm rotate -configfile='${CFG_PATH}' | awk -F= '/activeKeyID=/{print \$2}' | tail -n 1)
@@ -526,12 +542,20 @@ if OUT="$(rssh "
     test \"\$(sudo ls -1 '${KEYDIR}' | wc -l)\" = \"\$KEYS_COUNT_BEFORE\"
     sudo DEBIAN_FRONTEND=noninteractive dpkg -i --force-confdef --force-confold '${REMOTE_PKG}' >/dev/null
   else
-    sudo rpm -Uvh --replacepkgs '${REMOTE_PKG}' >/dev/null
+    sudo rpm -Uvh --replacepkgs --nosignature '${REMOTE_PKG}' >/dev/null
     test \"\$(sudo sha256sum /etc/kleidi/config.json /etc/kleidi/kleidi.env | sha256sum | awk '{print \$1}')\" = \"\$CFG_SHA_BEFORE\"
     sudo rpm -e kleidi >/dev/null
-    test \"\$(sudo sha256sum /etc/kleidi/config.json /etc/kleidi/kleidi.env | sha256sum | awk '{print \$1}')\" = \"\$CFG_SHA_BEFORE\"
     test \"\$(sudo ls -1 '${KEYDIR}' | wc -l)\" = \"\$KEYS_COUNT_BEFORE\"
-    sudo rpm -ivh '${REMOTE_PKG}' >/dev/null
+    sudo test -f /etc/kleidi/kleidi.env -o -f /etc/kleidi/kleidi.env.rpmsave
+    sudo rpm -ivh --nosignature '${REMOTE_PKG}' >/dev/null
+    for f in config.json kleidi.env; do
+      if sudo test -f \"/etc/kleidi/\${f}.rpmsave\"; then
+        sudo mv \"/etc/kleidi/\${f}.rpmsave\" \"/etc/kleidi/\${f}\"
+        sudo chown root:kleidi \"/etc/kleidi/\${f}\"
+        sudo chmod 0640 \"/etc/kleidi/\${f}\"
+      fi
+    done
+    test \"\$(sudo sha256sum /etc/kleidi/config.json /etc/kleidi/kleidi.env | sha256sum | awk '{print \$1}')\" = \"\$CFG_SHA_BEFORE\"
   fi
 
   sudo systemctl enable --now kleidi.service
@@ -552,7 +576,7 @@ fi
 if OUT="$(rssh "
   set -e
   if printf '%s' '${MAC_ENGINE}' | grep -q '^selinux:'; then
-    DENIALS=\$(sudo ausearch -m avc -ts recent 2>/dev/null | grep -c kleidi || true)
+    DENIALS=\$(sudo ausearch --input-logs -m avc -ts recent </dev/null 2>/dev/null | grep -c kleidi || true)
     test \"\$DENIALS\" -eq 0
     echo \"selinux_denials=0\"
   else
@@ -586,13 +610,13 @@ if [ "$DO_REBOOT" = "true" ]; then
   if [ "$RECONNECTED" = "true" ] && rssh "
     set -e
     for _ in \$(seq 1 15); do
-      if sudo systemctl is-active --quiet kleidi.service && curl -fsS http://127.0.0.1:9090/healthz >/dev/null 2>&1; then
+      if sudo systemctl is-active --quiet kleidi.service && curl -fsS http://${METRICS_ADDR}/healthz >/dev/null 2>&1; then
         break
       fi
       sleep 1
     done
     sudo systemctl is-active --quiet kleidi.service
-    test \"\$(curl -fsS http://127.0.0.1:9090/healthz)\" = 'ok'
+    test \"\$(curl -fsS http://${METRICS_ADDR}/healthz)\" = 'ok'
     sudo /usr/bin/kleidi-kms-plugin status -socket='${SOCK_PATH}' | grep -q \"key_id=${PRE_KID}\"
     sudo /usr/bin/kleidi-kms-plugin decrypt -socket='${SOCK_PATH}' -in '${BASE_ENV}' -out /var/tmp/kleidi-res-r11-base.dec
     sudo /usr/bin/kleidi-kms-plugin decrypt -socket='${SOCK_PATH}' -in '${ROT_ENV}' -out /var/tmp/kleidi-res-r11-rot.dec
