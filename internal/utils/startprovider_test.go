@@ -43,6 +43,16 @@ func TestRunProviderLifecycleAndErrors(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "remote KMS provider [tpm] failed") {
 		t.Fatalf("expected provider error from RunProvider, got %v", err)
 	}
+
+	if err := RunProvider(ctx, RunConfig{
+		ListenAddr:   filepath.Join(t.TempDir(), "kleidi-otlp.socket"),
+		Provider:     "tpm",
+		ConfigFile:   filepath.Join(t.TempDir(), "missing-tpm.json"),
+		OTLPEndpoint: "127.0.0.1:4317",
+		OTLPProtocol: "bad-proto",
+	}); err == nil || !strings.Contains(err.Error(), "configure OpenTelemetry tracing") {
+		t.Fatalf("expected tracing config error from RunProvider, got %v", err)
+	}
 }
 
 func TestWithShutdownSignalCancel(t *testing.T) {

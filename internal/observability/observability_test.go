@@ -5,10 +5,15 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
 func TestMetricsRecordingAndRotation(t *testing.T) {
@@ -166,4 +171,132 @@ func TestIsLoopbackAddr(t *testing.T) {
 			t.Errorf("isLoopbackAddr(%q)=%v, want %v", addr, got, want)
 		}
 	}
+}
+
+func TestSetupTracingDisabledNoOp(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "")
+
+	shutdown, err := SetupTracing(context.Background(), TraceConfig{})
+	if err != nil {
+		t.Fatalf("expected nil error when OTLP endpoint unset, got %v", err)
+	}
+	if shutdown == nil {
+		t.Fatal("expected non-nil no-op shutdown function")
+	}
+	if err := shutdown(context.Background()); err != nil {
+		t.Fatalf("no-op shutdown returned error: %v", err)
+	}
+}
+
+func TestSetupTracingInvalidProtocol(t *testing.T) {
+	_, err := SetupTracing(context.Background(), TraceConfig{
+		Endpoint: "127.0.0.1:4317",
+		Protocol: "invalid-proto",
+	})
+	if err == nil || !strings.Contains(err.Error(), "unsupported OTLP protocol") {
+		t.Fatalf("expected unsupported protocol error, got %v", err)
+	}
+}
+
+func TestSetupTracingOTLPHTTPExportAndW3CPropagation(t *testing.T) {
+	t.Cleanup(func() {
+		otel.SetTracerProvider(noop.NewTracerProvider())
+	})
+
+	var traceReqCount atomic.Int32
+	var receivedBytes atomic.Int64
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/traces" {
+			body, _ := io.ReadAll(r.Body)
+			traceReqCount.Add(1)
+			receivedBytes.Add(int64(len(body)))
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer collector.Close()
+
+	shutdown, err := SetupTracing(context.Background(), TraceConfig{
+		Endpoint:       collector.URL,
+		Protocol:       "http",
+		ServiceName:    "kleidi-test",
+		ServiceVersion: "v2.0.0-test",
+	})
+	if err != nil {
+		t.Fatalf("SetupTracing(http) failed: %v", err)
+	}
+
+	carrier := propagation.MapCarrier{
+		"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+	}
+	parentCtx := otel.GetTextMapPropagator().Extract(context.Background(), carrier)
+	_, span := otel.Tracer("kleidi-test").Start(parentCtx, "Encrypt")
+	sc := span.SpanContext()
+	if sc.TraceID().String() != "4bf92f3577b34da6a3ce929d0e0e4736" || !sc.IsSampled() {
+		t.Fatalf("expected extracted W3C TraceID and sampled flag, got %+v", sc)
+	}
+	span.End()
+
+	flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := shutdown(flushCtx); err != nil {
+		t.Fatalf("OTLP tracer shutdown failed: %v", err)
+	}
+	if traceReqCount.Load() == 0 || receivedBytes.Load() == 0 {
+		t.Fatalf("expected mock OTLP collector to receive span batch, got requests=%d bytes=%d",
+			traceReqCount.Load(), receivedBytes.Load())
+	}
+}
+
+func TestSetupTracingOTLPGRPCEnvFallback(t *testing.T) {
+	t.Cleanup(func() {
+		otel.SetTracerProvider(noop.NewTracerProvider())
+	})
+
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4317")
+	t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
+
+	shutdown, err := SetupTracing(context.Background(), TraceConfig{
+		ServiceVersion: "v2.0.0-test",
+	})
+	if err != nil {
+		t.Fatalf("SetupTracing(grpc) failed: %v", err)
+	}
+
+	flushCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	// Shutdown against an unstarted local collector may return deadline/connection error,
+	// or nil if no spans were queued; either way it must return promptly without panic.
+	_ = shutdown(flushCtx)
+}
+
+func TestSetupTracingInvalidURLAndInsecureEnvFallback(t *testing.T) {
+	t.Cleanup(func() {
+		otel.SetTracerProvider(noop.NewTracerProvider())
+	})
+
+	if _, err := SetupTracing(context.Background(), TraceConfig{
+		Endpoint: "ftp://127.0.0.1:4317",
+		Protocol: "grpc",
+	}); err == nil || !strings.Contains(err.Error(), "unsupported OTLP endpoint scheme") {
+		t.Fatalf("expected unsupported scheme error, got %v", err)
+	}
+
+	if _, err := SetupTracing(context.Background(), TraceConfig{
+		Endpoint: "http://",
+		Protocol: "http",
+	}); err == nil || !strings.Contains(err.Error(), "invalid OTLP endpoint URL") {
+		t.Fatalf("expected invalid URL error, got %v", err)
+	}
+
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "127.0.0.1:4317")
+	t.Setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
+	t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
+	shutdown, err := SetupTracing(context.Background(), TraceConfig{})
+	if err != nil {
+		t.Fatalf("SetupTracing with OTEL_EXPORTER_OTLP_INSECURE=true failed: %v", err)
+	}
+	flushCtx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_ = shutdown(flushCtx)
 }

@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../../base/daemonset
+
+patches:
+  - path: patch-vault-cert.yaml
+  - target:
+      kind: DaemonSet
+      name: kleidi-kms-plugin
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: -provider=hvault

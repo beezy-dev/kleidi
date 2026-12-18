@@ -23,13 +23,17 @@ const (
 
 // RunConfig configures provider selection, gRPC transport, and observability endpoints.
 type RunConfig struct {
-	ListenAddr  string
-	SocketMode  os.FileMode
-	Mode        string
-	Provider    string
-	ConfigFile  string
-	MetricsAddr string
-	Debug       bool
+	ListenAddr   string
+	SocketMode   os.FileMode
+	Mode         string
+	Provider     string
+	ConfigFile   string
+	MetricsAddr  string
+	OTLPEndpoint string
+	OTLPProtocol string
+	OTLPInsecure bool
+	Version      string
+	Debug        bool
 }
 
 // BuildProvider instantiates the requested core.Provider implementation.
@@ -48,7 +52,22 @@ func BuildProvider(ctx context.Context, provider, configFile string) (core.Provi
 
 // RunProvider wires tracing, optional metrics, the selected provider, and the unified KMSv2 server.
 func RunProvider(ctx context.Context, cfg RunConfig) error {
-	observability.InitTracing()
+	shutdownTracing, err := observability.SetupTracing(ctx, observability.TraceConfig{
+		Endpoint:       cfg.OTLPEndpoint,
+		Protocol:       cfg.OTLPProtocol,
+		Insecure:       cfg.OTLPInsecure,
+		ServiceVersion: cfg.Version,
+	})
+	if err != nil {
+		return fmt.Errorf("configure OpenTelemetry tracing: %w", err)
+	}
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if flushErr := shutdownTracing(flushCtx); flushErr != nil {
+			zap.L().Warn("Error shutting down OpenTelemetry tracer provider", zap.Error(flushErr))
+		}
+	}()
 	metrics := observability.NewMetrics()
 
 	prov, err := BuildProvider(ctx, cfg.Provider, cfg.ConfigFile)

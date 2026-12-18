@@ -54,6 +54,7 @@ type hvaultRemoteService struct {
 
 	keyMu             sync.RWMutex
 	LatestKeyID       string
+	knownKeyIDs       map[string]string
 	Namespace         string `json:"namespace"`
 	Transitkey        string `json:"transitkey"`
 	Vaultrole         string `json:"vaultrole"`
@@ -286,11 +287,10 @@ func NewVaultClientRemoteService(ctx context.Context, configFilePath string) (co
 	if err != nil {
 		return nil, fmt.Errorf("unable to find transit key: %w", err)
 	}
-	latestKeyID := createLatestTransitKeyId(key)
+	latestKeyID := vaultService.updateTransitKeyCache(key)
 	if latestKeyID == "" {
 		return nil, errors.New("empty transit key ID returned by Vault")
 	}
-	vaultService.setLatestKeyID(latestKeyID)
 	zap.L().Info("Received key ID on startup: " + latestKeyID)
 
 	// Initial token check.
@@ -312,12 +312,15 @@ func (s *hvaultRemoteService) Encrypt(ctx context.Context, uid string, plaintext
 
 	currentKeyID := s.getLatestKeyID()
 	if ctVer := extractVaultCiphertextVersion(enresult); ctVer != "" && ctVer != extractKeyIDVersion(currentKeyID) {
-		if key, kerr := s.GetTransitKey(ctx); kerr == nil {
-			if refreshed := createLatestTransitKeyId(key); refreshed != "" {
-				s.setLatestKeyID(refreshed)
-				currentKeyID = refreshed
-			}
+		matchedKeyID, kerr := s.keyIDForVersion(ctx, ctVer)
+		if kerr != nil || matchedKeyID == "" {
+			zap.L().Error("unable to resolve Vault keyID matching ciphertext version",
+				zap.String("uid", uid),
+				zap.String("ciphertextVersion", ctVer),
+				zap.Error(kerr))
+			return nil, fmt.Errorf("unable to resolve Vault keyID for version %s", ctVer)
 		}
+		currentKeyID = matchedKeyID
 	}
 
 	return &service.EncryptResponse{
@@ -358,8 +361,25 @@ func (s *hvaultRemoteService) Decrypt(ctx context.Context, uid string, req *serv
 	if v, ok := req.Annotations[annotationKey]; !ok || string(v) != "1" {
 		return nil, fmt.Errorf("/!\\ invalid version in annotations")
 	}
-	if !isValidVaultKeyID(req.KeyID) {
+	keyVer := extractKeyIDVersion(req.KeyID)
+	if keyVer == "" {
 		zap.L().Error("invalid keyID", zap.String("uid", uid), zap.String("keyID", req.KeyID))
+		return nil, fmt.Errorf("/!\\ invalid keyID")
+	}
+	ctVer := extractVaultCiphertextVersion(req.Ciphertext)
+	if ctVer == "" || ctVer != keyVer {
+		zap.L().Error("keyID version does not match Vault ciphertext version",
+			zap.String("uid", uid),
+			zap.String("keyID", req.KeyID),
+			zap.String("keyVersion", keyVer),
+			zap.String("ciphertextVersion", ctVer))
+		return nil, fmt.Errorf("/!\\ invalid keyID")
+	}
+	if !s.verifyKnownKeyID(ctx, req.KeyID, keyVer) {
+		zap.L().Error("unrecognized keyID for configured Vault transit key",
+			zap.String("uid", uid),
+			zap.String("keyID", req.KeyID),
+			zap.String("keyVersion", keyVer))
 		return nil, fmt.Errorf("/!\\ invalid keyID")
 	}
 	return s.decrypt(ctx, []byte(req.Ciphertext))
@@ -400,11 +420,10 @@ func (s *hvaultRemoteService) Status(ctx context.Context) (*service.StatusRespon
 		zap.L().Error("ERROR:key: unable to find transit key", zap.Error(err))
 		return s.createStatusResponse(healthNOK), err
 	}
-	latestKeyID := createLatestTransitKeyId(key)
+	latestKeyID := s.updateTransitKeyCache(key)
 	if latestKeyID == "" {
 		return s.createStatusResponse(healthNOK), errors.New("empty transit key ID")
 	}
-	s.setLatestKeyID(latestKeyID)
 	zap.L().Debug("Key ID updated to: " + latestKeyID)
 	return s.createStatusResponse(healthOK), nil
 }
@@ -536,25 +555,79 @@ func isValidVaultKeyID(id string) bool {
 	return extractKeyIDVersion(id) != ""
 }
 
-func createLatestTransitKeyId(key *api.Secret) string {
+func (s *hvaultRemoteService) updateTransitKeyCache(key *api.Secret) string {
+	latestKeyID, byVersion := extractTransitKeyIDs(key)
+	s.keyMu.Lock()
+	defer s.keyMu.Unlock()
+	if latestKeyID != "" {
+		s.LatestKeyID = latestKeyID
+	}
+	if len(byVersion) > 0 {
+		s.knownKeyIDs = byVersion
+	}
+	return latestKeyID
+}
+
+func (s *hvaultRemoteService) keyIDForVersion(ctx context.Context, ver string) (string, error) {
+	if ver == "" {
+		return "", errors.New("empty transit key version")
+	}
+	s.keyMu.RLock()
+	known, ok := s.knownKeyIDs[ver]
+	s.keyMu.RUnlock()
+	if ok && known != "" {
+		return known, nil
+	}
+
+	if s.Client == nil {
+		return "", fmt.Errorf("vault client not initialized for key version %s", ver)
+	}
+	key, err := s.GetTransitKey(ctx)
+	if err != nil {
+		return "", err
+	}
+	s.updateTransitKeyCache(key)
+
+	s.keyMu.RLock()
+	known, ok = s.knownKeyIDs[ver]
+	s.keyMu.RUnlock()
+	if !ok || known == "" {
+		return "", fmt.Errorf("transit key version %s not found in Vault metadata", ver)
+	}
+	return known, nil
+}
+
+func (s *hvaultRemoteService) verifyKnownKeyID(ctx context.Context, reqKeyID, ver string) bool {
+	known, err := s.keyIDForVersion(ctx, ver)
+	return err == nil && known == reqKeyID
+}
+
+func extractTransitKeyIDs(key *api.Secret) (string, map[string]string) {
 	if key == nil || key.Data == nil {
-		return ""
+		return "", nil
+	}
+	rawKeys, ok := key.Data["keys"].(map[string]interface{})
+	if !ok {
+		return "", nil
+	}
+	byVersion := make(map[string]string, len(rawKeys))
+	for ver, tsRaw := range rawKeys {
+		ts := formatVaultValue(tsRaw)
+		if ver == "" || ts == "" {
+			continue
+		}
+		byVersion[ver] = fmt.Sprintf("%s_%s_%s", keyID, ver, ts)
 	}
 	latestVersion := formatVaultValue(key.Data["latest_version"])
 	if latestVersion == "" {
-		return ""
+		return "", byVersion
 	}
-	keys := make(map[string]interface{})
-	if a, ok := key.Data["keys"].(map[string]interface{}); ok {
-		keys = a
-	}
-	timestamp := formatVaultValue(keys[latestVersion])
-	if timestamp == "" {
-		return ""
-	}
-	// key id is concatenated from keyID (constant), field latest_version (a number),
-	// field keys[latest_version] which is creation timestamp of that key version
-	return fmt.Sprintf("%s_%s_%s", keyID, latestVersion, timestamp)
+	return byVersion[latestVersion], byVersion
+}
+
+func createLatestTransitKeyId(key *api.Secret) string {
+	latest, _ := extractTransitKeyIDs(key)
+	return latest
 }
 
 func (s *hvaultRemoteService) GetVaultToken(ctx context.Context) (*api.Secret, error) {

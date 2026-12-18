@@ -1,0 +1,23 @@
+apiVersion: v2
+name: kleidi
+description: Kleidi KMSv2 Provider Plugin for Kubernetes (TPM 2.0, HashiCorp Vault, SoftHSM/PKCS#11)
+type: application
+version: 2.0.0
+appVersion: "2.0.0"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/beezy-dev/kleidi
+sources:
+  - https://github.com/beezy-dev/kleidi
+keywords:
+  - kms
+  - kmsv2
+  - kubernetes
+  - encryption
+  - tpm2
+  - vault
+  - pkcs11
+  - softhsm
+maintainers:
+  - name: beezy.dev
+    email: kleidi@beezy.dev
+    url: https://github.com/beezy-dev/kleidi

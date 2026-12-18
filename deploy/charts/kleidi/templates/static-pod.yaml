@@ -1,0 +1,11 @@
+{{- if eq .Values.deploymentMode "staticPod" -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "kleidi.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kleidi.labels" . | nindent 4 }}
+spec:
+  {{- include "kleidi.podSpec" . | nindent 2 }}
+{{- end -}}

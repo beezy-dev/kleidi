@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -140,15 +141,20 @@ func newMockVaultServiceWithBody(t *testing.T, tokenTTL int) (*hvaultRemoteServi
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		const prefix = "vault:v2:"
-		if len(body.Ciphertext) < len(prefix) {
+		rest, ok := strings.CutPrefix(body.Ciphertext, "vault:v")
+		if !ok {
+			http.Error(w, "invalid ciphertext", http.StatusBadRequest)
+			return
+		}
+		_, b64, ok := strings.Cut(rest, ":")
+		if !ok || b64 == "" {
 			http.Error(w, "invalid ciphertext", http.StatusBadRequest)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"data": map[string]any{
-				"plaintext": body.Ciphertext[len(prefix):],
+				"plaintext": b64,
 			},
 		})
 	})
@@ -307,6 +313,9 @@ func TestHVaultDecryptKeyIDValidation(t *testing.T) {
 		"kleidi-kms-plugin_0_1700000000",
 		"kleidi-kms-plugin_abc_1700000000",
 		"kleidi-kms-plugin_1_",
+		"kleidi-kms-plugin_1_1700000000", // version mismatch against vault:v2 ciphertext
+		"kleidi-kms-plugin_2_9999999999", // forged timestamp for v2
+		"kleidi-kms-plugin_3_1700000999", // unknown version
 	}
 	for _, badID := range invalidKeyIDs {
 		_, err := svc.Decrypt(ctx, "uid-bad-keyid", &service.DecryptRequest{
@@ -319,13 +328,114 @@ func TestHVaultDecryptKeyIDValidation(t *testing.T) {
 		}
 	}
 
-	plain, err := svc.Decrypt(ctx, "uid-valid-keyid", &service.DecryptRequest{
-		Ciphertext:  encResp.Ciphertext,
+	// Non-Vault ciphertext format or mismatched v2 KeyID against v1 ciphertext must also fail.
+	for _, badCT := range [][]byte{
+		[]byte("not-a-vault-ciphertext"),
+		[]byte("vault:v1:" + base64.StdEncoding.EncodeToString([]byte("dek"))),
+	} {
+		if _, err := svc.Decrypt(ctx, "uid-bad-ct", &service.DecryptRequest{
+			Ciphertext:  badCT,
+			KeyID:       "kleidi-kms-plugin_2_1700000123",
+			Annotations: encResp.Annotations,
+		}); err == nil {
+			t.Errorf("expected error for mismatched ciphertext %q, got nil", badCT)
+		}
+	}
+
+	// Historical v1 KeyID paired with its matching v1 ciphertext succeeds.
+	plainV1, err := svc.Decrypt(ctx, "uid-valid-v1", &service.DecryptRequest{
+		Ciphertext:  []byte("vault:v1:" + base64.StdEncoding.EncodeToString([]byte("dek"))),
 		KeyID:       "kleidi-kms-plugin_1_1700000000",
 		Annotations: encResp.Annotations,
 	})
-	if err != nil || string(plain) != "dek" {
-		t.Errorf("expected valid historical KeyID decryption to succeed, got %q, err=%v", plain, err)
+	if err != nil || string(plainV1) != "dek" {
+		t.Errorf("expected valid historical KeyID decryption to succeed, got %q, err=%v", plainV1, err)
+	}
+
+	// Active v2 KeyID paired with v2 ciphertext succeeds.
+	plainV2, err := svc.Decrypt(ctx, "uid-valid-v2", &service.DecryptRequest{
+		Ciphertext:  encResp.Ciphertext,
+		KeyID:       encResp.KeyID,
+		Annotations: encResp.Annotations,
+	})
+	if err != nil || string(plainV2) != "dek" {
+		t.Errorf("expected valid active KeyID decryption to succeed, got %q, err=%v", plainV2, err)
+	}
+}
+
+func TestHVaultEncryptMatchesCiphertextVersionOnDoubleRotation(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/transit/encrypt/kms-key", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Plaintext string `json:"plaintext"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
+		// Encrypt returns v2 ciphertext right as Vault rotates again to v3.
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{"ciphertext": "vault:v2:" + body.Plaintext},
+		})
+	})
+	mux.HandleFunc("/v1/transit/decrypt/kms-key", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Ciphertext string `json:"ciphertext"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		rest, _ := strings.CutPrefix(body.Ciphertext, "vault:v")
+		_, b64, _ := strings.Cut(rest, ":")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{"plaintext": b64},
+		})
+	})
+	mux.HandleFunc("/v1/transit/keys/kms-key", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		// Latest version has already advanced to v3 while v2 is in keys map.
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"latest_version": 3,
+				"keys": map[string]any{
+					"1": 1700000000,
+					"2": 1700000123,
+					"3": 1700000456,
+				},
+			},
+		})
+	})
+
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	cfg := api.DefaultConfig()
+	cfg.Address = srv.URL
+	client, err := api.NewClient(cfg)
+	if err != nil {
+		t.Fatalf("api.NewClient failed: %v", err)
+	}
+	client.SetToken("mock-token")
+
+	svc := &hvaultRemoteService{
+		Client:      client,
+		Transitkey:  "kms-key",
+		TransitPath: "transit",
+		LatestKeyID: "kleidi-kms-plugin_1_1700000000",
+	}
+
+	ctx := context.Background()
+	encResp, err := svc.Encrypt(ctx, "uid-double-rot", []byte("secret-dek"))
+	if err != nil {
+		t.Fatalf("Encrypt failed: %v", err)
+	}
+	if encResp.KeyID != "kleidi-kms-plugin_2_1700000123" {
+		t.Fatalf("expected KeyID matching ciphertext v2, got %q", encResp.KeyID)
+	}
+	plain, err := svc.Decrypt(ctx, "uid-double-rot", &service.DecryptRequest{
+		Ciphertext:  encResp.Ciphertext,
+		KeyID:       encResp.KeyID,
+		Annotations: encResp.Annotations,
+	})
+	if err != nil || string(plain) != "secret-dek" {
+		t.Fatalf("Decrypt after double rotation failed: plain=%q err=%v", plain, err)
 	}
 }
 

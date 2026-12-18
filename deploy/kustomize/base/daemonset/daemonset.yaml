@@ -1,0 +1,99 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kleidi-kms-plugin
+  namespace: kube-system
+  labels:
+    tier: control-plane
+    component: kleidi-kms-plugin
+    app.kubernetes.io/name: kleidi
+    app.kubernetes.io/component: kms-plugin
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kleidi
+      app.kubernetes.io/component: kms-plugin
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        tier: control-plane
+        component: kleidi-kms-plugin
+        app.kubernetes.io/name: kleidi
+        app.kubernetes.io/component: kms-plugin
+    spec:
+      serviceAccountName: kleidi-kms-plugin
+      automountServiceAccountToken: false
+      hostNetwork: true
+      priorityClassName: system-cluster-critical
+      nodeSelector:
+        node-role.kubernetes.io/control-plane: ""
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/master
+          operator: Exists
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kleidi-kms-plugin
+          image: ghcr.io/beezy-dev/kleidi-kms-plugin:pure-v2.0.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - -mode=kmsv2
+            - -configfile=/opt/kleidi/config.json
+            - -listen=unix:///tmp/kleidi/kleidi-kms-plugin.socket
+            - -socket-mode=0600
+            - -metrics-addr=127.0.0.1:9090
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          livenessProbe:
+            httpGet:
+              host: 127.0.0.1
+              port: 9090
+              path: /healthz
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              host: 127.0.0.1
+              port: 9090
+              path: /healthz
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 300m
+              memory: 256Mi
+          volumeMounts:
+            - name: sock
+              mountPath: /tmp/kleidi
+            - name: kleidi-config
+              mountPath: /opt/kleidi/config.json
+              readOnly: true
+      volumes:
+        - name: sock
+          hostPath:
+            path: /tmp/kleidi
+            type: DirectoryOrCreate
+        - name: kleidi-config
+          hostPath:
+            path: /opt/kleidi/config.json
+            type: File

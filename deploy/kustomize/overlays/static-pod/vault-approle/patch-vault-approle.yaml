@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kleidi-kms-plugin
+  namespace: kube-system
+spec:
+  containers:
+    - name: kleidi-kms-plugin
+      volumeMounts:
+        - name: kleidi-tls
+          mountPath: /etc/kleidi/tls
+          readOnly: true
+        - name: kleidi-vault
+          mountPath: /etc/kleidi/vault
+          readOnly: true
+  volumes:
+    - name: kleidi-tls
+      hostPath:
+        path: /etc/kleidi/tls
+        type: Directory
+    - name: kleidi-vault
+      hostPath:
+        path: /etc/kleidi/vault
+        type: Directory

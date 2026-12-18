@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kleidi-kms-plugin
+  namespace: kube-system
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: kleidi-kms-init
+          image: ghcr.io/beezy-dev/kleidi-kms-init:hsm-v2.0.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - /opt/kleidi/config.json
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 300m
+              memory: 256Mi
+          volumeMounts:
+            - name: softhsm-tokens
+              mountPath: /var/lib/softhsm/tokens
+            - name: kleidi-config
+              mountPath: /opt/kleidi/config.json
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: kleidi-kms-plugin
+          volumeMounts:
+            - name: softhsm-tokens
+              mountPath: /var/lib/softhsm/tokens
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: softhsm-tokens
+          hostPath:
+            path: /var/lib/softhsm/tokens
+            type: DirectoryOrCreate
+        - name: tmp
+          emptyDir: {}

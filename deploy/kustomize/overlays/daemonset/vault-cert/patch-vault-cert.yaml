@@ -1,0 +1,26 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kleidi-kms-plugin
+  namespace: kube-system
+spec:
+  template:
+    spec:
+      containers:
+        - name: kleidi-kms-plugin
+          env:
+            - name: VAULT_CACERT
+              value: /etc/kleidi/tls/ca.crt
+            - name: VAULT_CLIENT_CERT
+              value: /etc/kleidi/tls/client.crt
+            - name: VAULT_CLIENT_KEY
+              value: /etc/kleidi/tls/client.key
+          volumeMounts:
+            - name: kleidi-tls
+              mountPath: /etc/kleidi/tls
+              readOnly: true
+      volumes:
+        - name: kleidi-tls
+          secret:
+            secretName: kleidi-vault-tls
+            defaultMode: 0440
