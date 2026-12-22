@@ -52,6 +52,14 @@ if [ ! -d "$PACKAGES_DIR" ]; then
   exit 1
 fi
 
+# Resolve paths to absolute so subsequent subshell `cd` calls work with relative args.
+PACKAGES_DIR="$(cd "$PACKAGES_DIR" && pwd -P)"
+mkdir -p "$OUTPUT_DIR"
+OUTPUT_DIR="$(cd "$OUTPUT_DIR" && pwd -P)"
+if [ -n "$EXISTING_DIR" ] && [ -d "$EXISTING_DIR" ]; then
+  EXISTING_DIR="$(cd "$EXISTING_DIR" && pwd -P)"
+fi
+
 for cmd in dpkg-scanpackages apt-ftparchive gzip; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "ERROR: required tool not found: $cmd" >&2
@@ -161,7 +169,7 @@ echo "==> Generating APT repository metadata"
     gzip -9c "dists/stable/main/binary-${arch}/Packages" > "dists/stable/main/binary-${arch}/Packages.gz"
   done
 
-  cd "${OUTPUT_DIR}/apt/dists/stable"
+  cd dists/stable
   rm -f Release Release.gpg InRelease Release.tmp
   apt-ftparchive \
     -o APT::FTPArchive::Release::Origin="beezy.dev" \

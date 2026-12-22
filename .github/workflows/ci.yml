@@ -72,6 +72,7 @@ jobs:
           format: "spdx-json"
           output-file: "kleidi-repo.spdx.json"
           upload-artifact: true
+          upload-release-assets: false
 
       - name: Generate compiled binaries SBOM (SPDX JSON)
         uses: anchore/sbom-action@v0
@@ -80,6 +81,7 @@ jobs:
           format: "spdx-json"
           output-file: "kleidi-binary.spdx.json"
           upload-artifact: true
+          upload-release-assets: false
 
       - name: Generate repository SBOM (CycloneDX JSON)
         uses: anchore/sbom-action@v0
@@ -88,6 +90,7 @@ jobs:
           format: "cyclonedx-json"
           output-file: "kleidi-repo.cdx.json"
           upload-artifact: true
+          upload-release-assets: false
 
   tpm2-e2e:
     runs-on: ubuntu-latest
@@ -264,6 +267,7 @@ jobs:
           format: "spdx-json"
           output-file: "kleidi-pure-image.spdx.json"
           upload-artifact: true
+          upload-release-assets: false
 
       - name: Generate SoftHSM container SBOM (SPDX JSON)
         uses: anchore/sbom-action@v0
@@ -272,6 +276,7 @@ jobs:
           format: "spdx-json"
           output-file: "kleidi-hsm-image.spdx.json"
           upload-artifact: true
+          upload-release-assets: false
 
   helm-and-kustomize:
     runs-on: ubuntu-latest
