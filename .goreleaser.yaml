@@ -117,9 +117,65 @@ sboms:
   - id: package
     artifacts: package
 
+release:
+  prerelease: auto
+  header: |
+    ## Kleidi {{ .Tag }}
+
+    KMSv2 provider plugin for Kubernetes and standalone Linux host encryption (pure-Go TPM 2.0, HashiCorp Vault Transit, and SoftHSM / PKCS#11).
+
+    - **Documentation:** https://kleidi.beezy.dev/v2/
+    - **Upgrade / Migration Guide:** https://github.com/beezy-dev/kleidi/blob/{{ .Tag }}/docs/migration-v2.md
+    - **TPM 2.0 Evaluation:** https://github.com/beezy-dev/kleidi/blob/{{ .Tag }}/docs/tpm2-evaluation.md
+  footer: |
+    ## Install & Verify
+
+    ### Container Images (`linux/amd64`, `linux/arm64`, non-root `65532:65532`, Cosign-signed)
+
+    - **Pure-Go (`tpm2` + `hvault`, distroless):** `ghcr.io/beezy-dev/kleidi-kms-plugin:pure-{{ .Tag }}`
+    - **Vault (`hvault`, distroless):** `ghcr.io/beezy-dev/kleidi-kms-plugin:vault-{{ .Tag }}`
+    - **SoftHSM / PKCS#11 (`softhsm`):** `ghcr.io/beezy-dev/kleidi-kms-plugin:hsm-{{ .Tag }}` + `ghcr.io/beezy-dev/kleidi-kms-init:hsm-{{ .Tag }}`
+
+    ### Helm Chart (OCI, Cosign-signed)
+
+    ```bash
+    helm upgrade --install kleidi oci://ghcr.io/beezy-dev/charts/kleidi --version {{ .Version }} --namespace kube-system
+    ```
+
+    ### Linux Packages (`.deb` / `.rpm` / immutable `.tar.gz`)
+
+    Stable releases are published to the GPG-signed APT & DNF repositories at https://kleidi.beezy.dev/packages/, and all architectures + SPDX SBOMs are attached below.
+
+    ### Verify Checksums with Cosign (Keyless OIDC)
+
+    ```bash
+    cosign verify-blob \
+      --signature SHA256SUMS.sig \
+      --certificate SHA256SUMS.pem \
+      --certificate-identity-regexp='https://github.com/beezy-dev/kleidi/.github/workflows/release.yml@.*' \
+      --certificate-oidc-issuer='https://token.actions.githubusercontent.com' \
+      SHA256SUMS
+    ```
+
 changelog:
+  use: github
   sort: asc
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\([[:word:]]+\))??!?:.+$'
+      order: 0
+    - title: Bug Fixes
+      regexp: '^.*?fix(\([[:word:]]+\))??!?:.+$'
+      order: 1
+    - title: Packaging, CI & Security
+      regexp: '^.*?(ci|build|chore|security)(\([[:word:]]+\))??!?:.+$'
+      order: 2
+    - title: Other
+      order: 999
   filters:
     exclude:
       - "^docs:"
       - "^test:"
+      - "^Merge pull request"
+      - "^Merge branch"
+      - "^code review"
