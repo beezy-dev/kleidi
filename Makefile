@@ -1,6 +1,6 @@
 default: help
 
-.PHONY: help vet gosec test build build-dev scan commit
+.PHONY: help vet gosec test test-k8s test-site build build-dev scan notice notice-check pkg qa qa-tpm2 commit
 
 help: ## show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "%-12s %s\n", $$1, $$2}'
@@ -22,6 +22,27 @@ build-dev: ## dev container build
 
 scan: ## vulnerability scan with grype
 	grype dir:.
+
+notice: ## generate NOTICE file from compiled Go dependencies
+	./scripts/generate-notice.sh
+
+notice-check: ## verify NOTICE file is up to date
+	./scripts/generate-notice.sh --check
+
+qa: ## run repeatable end-to-end QA suite
+	./scripts/qa/run-e2e-qa.sh
+
+qa-tpm2: ## run standalone TPM 2.0 (swtpm) E2E QA (no containers needed)
+	./scripts/qa/run-tpm2-qa.sh
+
+test-k8s: ## lint and verify Helm chart and Kustomize overlays
+	./scripts/qa/test-k8s-manifests.sh
+
+test-site: ## validate https://kleidi.beezy.dev static site HTML, CSS, and links
+	python3 site/test_site.py
+
+pkg: ## build pure-Go .deb, .rpm, and immutable-OS .tar.gz packages in dist/
+	./scripts/build-packages.sh
 
 commit: ## quick commit
 	git add --all . && git commit -m "makefile commit"

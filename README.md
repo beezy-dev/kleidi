@@ -12,9 +12,10 @@ The Kubernetes API server will encrypt plaintext data with a data key, request k
 Reading the payload will require access to the third-party provider via Kleidi.
 
 ## Current state
-* KMSv2 (`k8s.io/kms` `v0.37.4`) with Kubernetes 1.29 and onwards (tested up to `v1.37.0`), built on Go `1.27.5`.
-* PKCS#11 interface to [SoftHSM](https://www.opendnssec.org/softhsm/) via `github.com/eclipse-keypont/crypto11` (`v1.6.8`) deployed on the control plane nodes.
-* HashiCorp Vault Community/Enterprise integration (`github.com/hashicorp/vault/api` `v1.23.0`) supporting Kubernetes auth, mTLS Certificate auth, automatic token renewal, and transit key rotation.
+* KMSv2 (`k8s.io/kms` `v0.37.4`) with Kubernetes 1.29 and onwards (tested up to `v1.37.0`), plus Standalone Linux gRPC (`kleidi.crypto.v1`) and CLI `status`/`encrypt`/`decrypt` (`github.com/beezy-dev/kleidi/v2`), built on Go `1.27.5`.
+* **TPM 2.0 primary provider** (`github.com/google/go-tpm`, pure Go `CGO_ENABLED=0`) with `/dev/tpmrm0`, versioned sealed KEKs, `TPM2_Duplicate`/`TPM2_Import` HA cluster distribution, and offline DR escrow.
+* PKCS#11 interface to [SoftHSM](https://www.opendnssec.org/softhsm/) via `github.com/eclipse-keypont/crypto11` (`v1.6.8`) with multi-key rotation and round-trip health probes.
+* HashiCorp Vault Community/Enterprise integration (`github.com/hashicorp/vault/api` `v1.23.0`) supporting Kubernetes auth, mTLS Certificate auth with dynamic client cert reload, AppRole auth, background `LifetimeWatcher` renewal, and transit key rotation.
 
 More here: [Implementation](docs/architecture.md)
 
@@ -23,22 +24,34 @@ More here: [Implementation](docs/architecture.md)
 * Static checks: `make vet` (`go vet ./...`)
 * Static security scan: `make gosec` (`go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 ./...`)
 * Unit tests: `make test` (`go test -race -v ./...`)
-* Binary build (CGO enabled): `CGO_ENABLED=1 GO111MODULE=on go build -o kleidi-kms-plugin ./cmd/kleidi`
+* Binary build (pure-Go TPM 2.0 + Vault): `CGO_ENABLED=0 go build -trimpath -o kleidi-kms-plugin ./cmd/kleidi`
+* Binary build (full CGO, adds SoftHSM / PKCS#11): `CGO_ENABLED=1 GO111MODULE=on go build -trimpath -o kleidi-kms-plugin ./cmd/kleidi`
+* Linux `.deb` / `.rpm` / `.tar.gz` packages: `make pkg` (`./scripts/build-packages.sh`)
 * Container images: `make build` (`./prdContainerBuild.sh`)
 * Vulnerability scan: `make scan` (`grype dir:.`)
-* Automated CI: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (`go vet`, `gosec`, `go test -race`, CGO build, and Grype scans)
+* Kubernetes Helm & Kustomize lint/validation: `make test-k8s` (`./scripts/qa/test-k8s-manifests.sh`)
+* Docs site & package repo verification: `make test-site` (`python3 site/test_site.py`)
+* VM Resilience & DR QA (`.deb` / `.rpm` over SSH): [`./scripts/qa/run-vm-resilience-qa.sh`](scripts/qa/run-vm-resilience-qa.sh) ([Test Matrix](docs/resilience-dr-test-matrix.md))
+* Full E2E QA suite: `make qa` (`./scripts/qa/run-e2e-qa.sh`; needs `podman`, `kubectl`, `grype`, `swtpm`, network; writes `docs/qa/qa-<commit>.md`)
+* TPM 2.0 only E2E QA: `make qa-tpm2` (`./scripts/qa/run-tpm2-qa.sh`; needs only `go`, `swtpm`, `curl`)
+* Automated CI/CD: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (`go vet`, `gosec`, `NOTICE` check, pure-Go & CGO tests/builds, `systemd` + `swtpm` package verification, hardened container builds & Grype scans) and [`.github/workflows/release.yml`](.github/workflows/release.yml) (multi-arch OCI releases, SBOMs, Cosign signing, GoReleaser `.deb`/`.rpm`/`.tar.gz`)
 
 # Deployments
 
+* **User Documentation & Signed APT/DNF Repo:** [https://kleidi.beezy.dev](https://kleidi.beezy.dev) (`v2.x` Latest, `v1.x` Maintenance, `/apt`, `/rpm`, source in [site/](site/))
+* [Kubernetes Deployment Guide (Helm, Kustomize & Static Pods)](docs/kubernetes.md), [Helm Chart](deploy/charts/kleidi/), and [Kustomize Overlays](deploy/kustomize/)
+* [`systemd` & Linux Packaging (`.deb` / `.rpm` / Immutable OS)](docs/systemd.md) & [deploy/systemd/](deploy/systemd/)
+* [Standalone Linux Mode & CLI (`kleidi.crypto.v1`)](docs/standalone.md)
+* [Migrating from `v1.3.x` to `v2.0.0`](docs/migration-v2.md)
+* [TPM 2.0 Primary Provider](docs/tpm2.md) & [Vault/HSM Replacement Evaluation](docs/tpm2-evaluation.md)
+* [Hardened Non-Root Static Pod Manifests](deploy/k8s/) ([TPM 2.0](deploy/k8s/tpm2-static-pod.yaml), [Vault mTLS](deploy/k8s/vault-static-pod.yaml), [SoftHSM](deploy/k8s/softhsm-static-pod.yaml))
 * [HashiCorp Vault Implementation](docs/vault.md)
-* [Vault mTLS Static Pod Manifest](configuration/k8s/deploy/vault-static-pod-kleidi-kms.yaml) (for control-plane cold-boot deployments)
 * [SoftHSM Implementation](docs/softhsm.md)
 
-## Future state  
+## Future state (`v2.1+`)
 * [Kleidi v2 Architecture & Plan](kleidiv2.md)
-* (v)TPM integration (see R&D)
-* AWS/Azure Key Vault integration
-* Delinea/Thycotic integration 
+* Cloud KMS integrations (AWS KMS, Azure Key Vault, GCP KMS)
+* Delinea/Thycotic integration
 
 
 ## Additional collaterals

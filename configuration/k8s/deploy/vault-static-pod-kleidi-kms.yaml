@@ -1,6 +1,7 @@
 ---
 # Static Pod manifest for /etc/kubernetes/manifests/ on control-plane nodes.
 # Uses Vault mTLS cert auth ("authmethod": "cert") to avoid cold-boot apiserver circular dependencies.
+# See also deploy/k8s/vault-static-pod.yaml (adds -metrics-addr and /healthz probes).
 apiVersion: v1
 kind: Pod
 metadata:
@@ -11,14 +12,23 @@ metadata:
     component: kleidi-kms-plugin
 spec:
   hostNetwork: true
+  priorityClassName: system-cluster-critical
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
   containers:
     - name: kleidi-kms-plugin
-      image: ghcr.io/beezy-dev/kleidi-kms-plugin:vault-latest
+      image: ghcr.io/beezy-dev/kleidi-kms-plugin:pure-latest
       imagePullPolicy: Always
       args:
         - -provider=hvault
         - -configfile=/opt/kleidi/config.json
         - -listen=unix:///tmp/kleidi/kleidi-kms-plugin.socket
+        - -socket-mode=0600
       env:
         - name: VAULT_CACERT
           value: /etc/kleidi/tls/ca.crt
@@ -26,6 +36,12 @@ spec:
           value: /etc/kleidi/tls/client.crt
         - name: VAULT_CLIENT_KEY
           value: /etc/kleidi/tls/client.key
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
       resources:
         limits:
           cpu: 300m

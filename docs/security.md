@@ -37,8 +37,9 @@ If we verify a reported security vulnerability, our policy is:
 The repository is built on Go `1.27.5` and verified with [Grype](https://github.com/anchore/grype) and [gosec](https://github.com/securego/gosec):
 
 - Source and module scan: `grype dir:.` (`make scan`)
-- Compiled binary scan: `grype file:<path-to-kleidi-kms-plugin>`
+- Compiled binary scan: `grype file:<path-to-kleidi-kms-plugin>` (both `CGO_ENABLED=0` pure-Go and `CGO_ENABLED=1` binaries)
+- Container image scan: `grype docker-archive:<image.tar> --only-fixed --fail-on high` (0 Critical/High fixed CVEs; all runtime images execute as non-root `65532:65532`)
 - Static security analysis: `make gosec` (`go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 ./...`, 0 issues)
-- Automated CI checks: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs `go vet`, `gosec`, `go test -race`, CGO build, and Grype scans on pushes and pull requests
+- Automated CI checks: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs `go vet`, `gosec`, `go test -race`, pure-Go & CGO builds, `systemd` `.deb` verification, hardened container builds, SBOM generation, and Grype scans on pushes and pull requests
 
 All direct and transitive Go module dependencies are maintained at patched versions with zero known CVEs reported by Grype on the repository and compiled binary.

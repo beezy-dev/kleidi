@@ -1,0 +1,13 @@
+{{- $cfgSrc := include "kleidi.configSource" . -}}
+{{- if and (eq .Values.deploymentMode "daemonset") (eq $cfgSrc "configMap") (not .Values.config.existingConfigMap) -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "kleidi.configObjectName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kleidi.labels" . | nindent 4 }}
+data:
+  config.json: |
+{{ include "kleidi.configJSON" . | indent 4 }}
+{{- end -}}

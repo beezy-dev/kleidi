@@ -7,7 +7,7 @@ Notes:
 - At the current stage, only the SoftHSM token (unretrievable) and PKCS#11 libraries are deployed locally to provide:
   - soft dependencies for the API server
   - data persistence for the token
-- The ```pod``` definition should only be used with ```kind``` or similar. For production usage, the ```daemonset``` should be considered.
+- For production control-plane nodes, prefer the hardened non-root Static Pod manifest [deploy/k8s/softhsm-static-pod.yaml](../deploy/k8s/softhsm-static-pod.yaml) (`65532:65532`) or host `systemd` drop-in [deploy/systemd/kleidi-softhsm.conf](../deploy/systemd/kleidi-softhsm.conf). The `kind` manifest below runs a single-node development example.
 - If running `kind` with rootless Podman, ensure the host `fs.inotify.max_user_instances` limit is sufficiently high (for example `512` or higher) so `systemd` inside `kindest/node` can allocate cgroup inotify watches.
 
 This can be achieved using the ```kind``` configuration for development/testing purposes:
@@ -91,7 +91,25 @@ nodes:
 
 At the bootstrap, a kleidi ```pod``` will be started to provide the API server with access to the gRPC socket in ```/tmp/kleidi```. If the ```pod``` creation fails, the API server will fail to start, along with the cluster create task. 
 
-The kleidi ```pod``` definition available in ```configuration/k8s/deploy/softhsm-pod-kleidi-kms.yaml```: 
+The hardened production Static Pod definition is available in [deploy/k8s/softhsm-static-pod.yaml](../deploy/k8s/softhsm-static-pod.yaml), invoking `/usr/local/bin/init-softhsm.sh /opt/kleidi/config.json` as non-root `65532:65532` without logging PINs.
+
+## Multi-Key Label Rotation (`v2.0+`)
+
+Configure `activeKeyLabel` and `keyLabels` in [configuration/kleidi/softhsm-config.json](../configuration/kleidi/softhsm-config.json) to rotate AES-256 keys without losing access to older ciphertexts:
+
+```json
+{
+  "tokenLabel": "kleidi-kms-plugin",
+  "pin": "1234",
+  "path": "/usr/lib64/softhsm/libsofthsm.so",
+  "activeKeyLabel": "kleidi-v2",
+  "keyLabels": ["kleidi-kms-plugin", "kleidi-v2"]
+}
+```
+
+Kleidi encrypts new DEKs with `activeKeyLabel`, probes the active key with a real AES-GCM round-trip in `Status()`, and decrypts historical data by looking up `req.KeyID` in `keyLabels`.
+
+The `kind` pod manifest snippet is preserved in ```configuration/k8s/deploy/softhsm-pod-kleidi-kms.yaml```:
 ```YAML
 apiVersion: v1
 kind: Pod
@@ -103,42 +121,23 @@ metadata:
     component: kleidi-kms-plugin
 spec:
   hostNetwork: true
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
   initContainers:
-  - args:
-    - |
-      #!/bin/sh
-      set -e
-      set -x
-
-      # if token exists, skip initialization
-      if [ $(ls -1 /var/lib/softhsm/tokens | wc -l) -ge 1 ]; then
-        echo "Skipping initialization of softhsm"
-        exit 0
-      fi
-
-      mkdir -p /var/lib/softhsm/tokens
-      
-      TOKEN_LABEL=$(jq -r '.tokenLabel' /opt/kleidi/config.json)
-      PIN=$(jq -r '.pin' /opt/kleidi/config.json)
-      MODULE_PATH=$(jq -r '.path' /opt/kleidi/config.json)
-
-      softhsm2-util --init-token --free --label $TOKEN_LABEL --pin $PIN --so-pin $PIN
-      pkcs11-tool --module $MODULE_PATH --keygen --key-type aes:32 --pin $PIN --token-label $TOKEN_LABEL --label kleidi-kms-plugin
-
-      softhsm2-util --show-slots
-
-      ls -al /var/lib/softhsm/tokens
-    command:
-    - /bin/sh
-    - -c
+  - name: kleidi-kms-init
     image: ghcr.io/beezy-dev/kleidi-kms-init:hsm-latest
     imagePullPolicy: Always
-    name: kleidi-kms-init
+    args:
+      - /opt/kleidi/config.json
     volumeMounts:
     - mountPath: /var/lib/softhsm/tokens
       name: softhsm-tokens
     - mountPath: /opt/kleidi/config.json
-      name: softhsm-config
+      name: kleidi-config
+      readOnly: true
   containers:
     - name: kleidi-kms-plugin
       image: ghcr.io/beezy-dev/kleidi-kms-plugin:hsm-latest

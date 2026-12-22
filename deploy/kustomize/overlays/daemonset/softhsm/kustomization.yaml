@@ -1,0 +1,19 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../../base/daemonset
+
+images:
+  - name: ghcr.io/beezy-dev/kleidi-kms-plugin
+    newTag: hsm-v2.0.0
+
+patches:
+  - path: patch-softhsm.yaml
+  - target:
+      kind: DaemonSet
+      name: kleidi-kms-plugin
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: -provider=softhsm

@@ -1,0 +1,77 @@
+name: Pages Docs Deploy
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  pull_request:
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-site:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate kleidi.beezy.dev docs site
+        run: python3 site/test_site.py
+
+  publish-docs:
+    needs: test-site
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: gh-pages
+      cancel-in-progress: false
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          path: src
+
+      - name: Checkout or initialize gh-pages branch
+        run: |
+          mkdir -p gh-pages-work
+          cd gh-pages-work
+          git init -q
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git fetch --depth 1 origin gh-pages
+            git checkout -B gh-pages origin/gh-pages
+          else
+            git checkout --orphan gh-pages
+          fi
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sync site docs while preserving APT/RPM package repositories
+        run: |
+          rsync -a --delete \
+            --exclude='.git' \
+            --exclude='apt' \
+            --exclude='rpm' \
+            --exclude='gpg.asc' \
+            --exclude='test_site.py' \
+            src/site/ gh-pages-work/
+          cd gh-pages-work
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --all
+          if git diff --cached --quiet; then
+            echo "No documentation changes to publish to gh-pages"
+          else
+            git commit -s -m "docs(pages): publish kleidi.beezy.dev site from ${GITHUB_SHA::7}"
+            git push origin gh-pages
+          fi

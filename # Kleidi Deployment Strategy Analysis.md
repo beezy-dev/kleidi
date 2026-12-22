@@ -1,7 +1,7 @@
 # Kleidi Deployment Strategy Analysis
 
-> **Baseline:** Commit `58b279c` (Go `1.27.5`, `k8s.io/kms` `v0.37.4`, `github.com/eclipse-keypont/crypto11` `v1.6.8`, `github.com/hashicorp/vault/api` `v1.23.0`, `go.uber.org/zap` `v1.28.0`).  
-> For the full KMSv2 specification audit, prioritized codebase gaps, and v2 architecture/implementation plan, see [kleidiv2.md](kleidiv2.md).
+> **Baseline:** `v1.3.0` (`f10d7ef`) -> **Kleidi `v2.0` (`dev/v2` Phases 1–4 Implemented)** (`github.com/beezy-dev/kleidi/v2`, Go `1.27.5`, `k8s.io/kms` `v0.37.4`, `github.com/google/go-tpm` `v0.9.8`, `github.com/eclipse-keypont/crypto11` `v1.6.8`, `github.com/hashicorp/vault/api` `v1.23.0`).  
+> Historical deployment-model comparison preserved below; for the completed `v2.0` architecture and `dev/v2` delivery record, see [kleidiv2.md](kleidiv2.md).
 
 ## The Problem: Circular Dependency
 
@@ -32,15 +32,16 @@ graph LR
 
 ---
 
-## Current Repository Baseline & Recent QA Findings (`58b279c`)
+## Current Repository Baseline & Recent QA Findings (`v1.3.0` / `f10d7ef`)
 
-Since the initial analysis, the dependency stack and QA coverage have advanced:
+Since the initial analysis, `v1.3.0` (`f10d7ef`, QA report [qa-0682827.md](docs/qa/qa-0682827.md)) shipped dependency modernization and non-breaking hardening, and `v2.0` Phases 1–4 have now implemented unified `core.Provider` resilience, pure-Go TPM 2.0 (`internal/providers/tpm2`), `systemd` + `.deb`/`.rpm` + distroless containers, and standalone Linux mode (`kleidi.crypto.v1`):
 
-- **Modernized KMSv2 & Dependency Stack:** Upgraded to Go `1.27.5`, `k8s.io/kms` `v0.37.4` (pure `google.golang.org/protobuf`; deprecated `gogo/protobuf` removed), `github.com/eclipse-keypont/crypto11` `v1.6.8` (Eclipse Foundation successor to `ThalesIgnite/crypto11`), `github.com/hashicorp/vault/api` `v1.23.0` (`auth/kubernetes` `v0.12.0`, `auth/cert`), and `go.uber.org/zap` `v1.28.0`. All Go modules and compiled binaries scan with **0 CVEs** in Grype (`grype dir:.`).
+- **Modernized KMSv2, Zero Go CVEs & Zero `gosec` Findings:** Built on Go `1.27.5`, `k8s.io/kms` `v0.37.4` (pure `google.golang.org/protobuf`; `gogo/protobuf` removed), `github.com/eclipse-keypont/crypto11` `v1.6.8`, `github.com/hashicorp/vault/api` `v1.23.0`, and `go.uber.org/zap` `v1.28.0`. Repository and compiled binary scans report **0 CVEs** in Grype (`grype dir:.`) and **0 issues** in `gosec@v2.30.0` (`make gosec`), enforced by [.github/workflows/ci.yml](.github/workflows/ci.yml).
+- **Hardened Vault & Static Pod Bootstrap:** Eliminated the `LatestKeyID` data race, synchronized `EncryptResponse.KeyID` on Vault Transit rotation, enforced `Decrypt` `KeyID` validation, fixed token renewal payloads, and added [configuration/k8s/deploy/vault-static-pod-kleidi-kms.yaml](configuration/k8s/deploy/vault-static-pod-kleidi-kms.yaml) for cold-boot mTLS `cert`-auth deployments.
 - **Kubernetes `1.32–1.37` Ecosystem Context:** KMSv2 (`KEP-3299` / `KMSv2KDF`) is GA and the sole supported API; the Storage Version Migrator (`KEP-4192`) moved in-tree into `kube-controller-manager`, streamlining bulk re-encryption after KEK rotation.
-- **Verified Both Auth Modes E2E:** Both HashiCorp Vault `k8s` auth (with `audience=vault` `TokenReview`) and mTLS `cert` auth ([configuration/kleidi/cert-auth/](configuration/kleidi/cert-auth/)) — as well as SoftHSMv2 PKCS#11 and Vault transit key rotation — passed end-to-end QA against Kubernetes `v1.37.0` + `etcd` `3.7.0` and Vault `2.2.2`.
-- **`kind` vs. Systemd-Free QA:** Under rootless Podman on hosts with default `fs.inotify.max_user_instances=128`, `kindest/node` fails to boot `systemd` (`Too many open files`). Running `etcd` + `kube-apiserver` containers directly in Podman provides a reliable systemd-free CI/QA path for Kubernetes KMSv2 testing, while VM/bare-metal environments remain necessary for `systemd` and hardware TPM testing.
-- **Container Base Image Trade-Offs:** The runtime base `quay.io/centos/centos:stream9` carries ~201–289 MB total footprint, runs as `root`, and triggers Grype false-positive/scanner noise due to CentOS `.el9` vs. RHEL `.el9_x` RPM version comparisons (`CVE-2026-13757` on `p11-kit-0.26.4-1.el9`). Minimal non-root images (`distroless`/`ubi9-micro` for Vault with `CGO_ENABLED=0`; `ubi9-minimal` for HSM) or native Linux packages address this cleanly.
+- **Verified Both Auth Modes E2E:** Both HashiCorp Vault `k8s` auth (with `audience=vault` `TokenReview`) and mTLS `cert` auth ([configuration/kleidi/cert-auth/](configuration/kleidi/cert-auth/)) — as well as SoftHSMv2 PKCS#11 and Vault transit key rotation — passed end-to-end QA against Kubernetes `v1.37.0` + `etcd` `3.7.0-0` and Vault `2.2.2`.
+- **`kind` vs. Systemd-Free QA:** Under rootless Podman on hosts with default `fs.inotify.max_user_instances=128`, `kindest/node` fails to boot `systemd` (`Too many open files`). Running `etcd` + `kube-apiserver` containers directly in Podman provides a reliable systemd-free CI/QA path for Kubernetes KMSv2 testing, while VM/bare-metal (`swtpm` / `/dev/tpmrm0`) environments remain necessary for `systemd` and TPM 2.0 testing.
+- **Container Base Image Trade-Offs:** The runtime base `quay.io/centos/centos:stream9` carries ~201–289 MB total footprint, runs as `root`, and triggers Grype false-positive/scanner noise due to CentOS `.el9` vs. RHEL `.el9_x` RPM version comparisons (`CVE-2026-13757` on `p11-kit-0.26.4-1.el9`). Minimal non-root `CGO_ENABLED=0` images (`distroless`/`ubi9-micro` serving both **TPM 2.0** and **Vault**) or native Linux packages address this cleanly.
 
 ---
 
@@ -65,6 +66,14 @@ This roadmap makes the deployment model decision strategic, not just tactical. A
 | [internal/providers/tpm2.go](internal/providers/tpm2.go) | ⚠️ Placeholder only (`log.Fatalln`). TPM access (`/dev/tpm0`, `/dev/tpmrm0`) is fundamentally a host concern — awkward inside containers |
 | [getCertAuth()](internal/providers/hauthprovider.go#L16-L20) | ✅ TLS cert auth for Vault — works without Kubernetes, no apiserver dependency |
 | [configuration/kleidi/softhsm-config.json](configuration/kleidi/softhsm-config.json) | ⚠️ References `/usr/lib64/softhsm/libsofthsm.so` — this library is inside the container image today; must be a host package for systemd |
+
+### Evaluating TPM 2.0 as a Replacement for Vault & SoftHSM
+
+In **Kleidi v2 (`dev/v2`)**, **TPM 2.0 (`github.com/google/go-tpm`, `CGO_ENABLED=0`)** is elevated to a first-class/primary backend and formally evaluated as a replacement for HashiCorp Vault and SoftHSM/PKCS#11 (both of which remain supported in `v2.0`). See [kleidiv2.md §5](kleidiv2.md#5-evaluating-tpm-20-as-a-replacement-for-vault--hsm) for the full matrix and go/no-go criteria.
+
+- **Eliminates Cold-Boot & CGO Trade-Offs Together:** TPM 2.0 avoids Vault's network/apiserver circular dependency at cold boot *and* avoids SoftHSM's `libsofthsm2` CGO/container dependency, compiling into a single static binary for both host `systemd` services and ~25–35 MB distroless containers.
+- **Single-Node vs. Multi-Node HA Key Distribution:** Because each physical/virtual TPM has a node-local SRK, single-node Kubernetes and standalone Linux hosts work out-of-the-box, while **HA control planes** require sharing cluster KEK material across nodes via `TPM2_Duplicate`/`TPM2_Import` plus an offline encrypted disaster-recovery escrow backup before replacing Vault or a network HSM.
+- **Host-Native Reinforces `systemd`:** Clean, unprivileged access to `/dev/tpmrm0` (via `tss` group permissions) fits native `.deb`/`.rpm` `systemd` deployments without privileged container device passthrough.
 
 ---
 
@@ -143,68 +152,54 @@ The `kleidi` binary is packaged as a `.deb`/`.rpm`, installed on each node, and 
 
 ---
 
-## Gap Summary vs. Current Repository & KMSv2 Spec
+## Remaining Architectural Gap Summary for Kleidi v2 (`dev/v2`)
 
-A full audit of the codebase against the Kubernetes KMSv2 specification (`k8s.io/kms` `v0.37.4` / KEP-3299) surfaced key gaps to address in **Kleidi v2** (detailed in [kleidiv2.md](kleidiv2.md)):
+With `v1.3.0` having resolved the Vault `LatestKeyID` race, rotation `KeyID` skew, `Decrypt` `KeyID` validation, `gosec` findings, CI pipeline, and Vault `cert`-auth Static Pod manifest, the remaining gaps from the `k8s.io/kms` `v0.37.4` / KEP-3299 audit are scoped for **Kleidi v2** (detailed in [kleidiv2.md](kleidiv2.md)):
 
-1. **Concurrency & Crash-Safety (`hvault.go`):** `LatestKeyID` is read and written concurrently by `Status()` and `Encrypt()` without synchronization; provider paths call `zap.L().Fatal` (`os.Exit(1)`) instead of returning degraded `Status` or errors.
-2. **KMSv2 Protocol Strictness:** `hvaultRemoteService.Decrypt()` does not validate `req.KeyID`; `Status()` performs 4–5 Vault HTTP calls (including an `encrypt`+`decrypt` probe) on every poll instead of lightweight status reporting; `pkcs11RemoteService.Status()` returns a hardcoded `"ok"` without checking HSM availability and supports only a single key (blocking PKCS#11 rotation).
-3. **Socket & Static Security:** Unix domain socket permissions rely on default umask instead of explicit `0600`/`0660`; `results.sarif` still carries two unresolved `gosec` findings (`G407` in `pkcs11.go`, `G304` in `hvault.go`).
-4. **Deployment & Manifest Alignment:** [configuration/k8s/deploy/vault-pod-kleidi-kms.yaml](configuration/k8s/deploy/vault-pod-kleidi-kms.yaml) is still a `Pod` (not a Static Pod for `/etc/kubernetes/manifests/`), still references `:vault-dev` and `k8s` auth, and [configuration/k8s/kind/kind-vault.yaml](configuration/k8s/kind/kind-vault.yaml) does not mount a Vault Static Pod manifest.
-5. **Architecture, Observability & CI/CD:** `startprovider.go` hard-wires providers to `service.NewGRPCService()`, duplicates startup boilerplate, ignores `debug` in `startSofthsm`/`startHvault`, lacks `uid` logging in `pkcs11.go` / Prometheus metrics / OpenTelemetry trace propagation, and `.github/` has no CI workflows yet.
+1. **Provider Crash-Safety (`hvault.go`):** Provider paths still call `zap.L().Fatal` (`os.Exit(1)`) instead of returning degraded `Status` (`healthz: "nok"`) and typed errors with background re-authentication.
+2. **KMSv2 Probe Load & PKCS#11 Rotation:** Vault `Status()` still executes 4–5 HTTP calls per poll instead of background watching; `pkcs11RemoteService.Status()` returns a hardcoded `"ok"` without probing HSM availability and supports only a single key label.
+3. **Socket Hardening:** Unix domain socket permissions rely on default umask instead of explicit `0600`/`0660`.
+4. **Architecture, Observability & TPM 2.0:** `startprovider.go` hard-wires providers to `service.NewGRPCService()`, duplicates startup boilerplate, leaves `debug` unused in `startSofthsm`/`startHvault`, lacks Prometheus metrics / OpenTelemetry trace propagation, and [internal/providers/tpm2.go](internal/providers/tpm2.go) remains a placeholder stub.
 
 ---
 
-## Level of Effort: Linux + `systemd` Refactoring
+## Level of Effort: `v2` & TPM 2.0 + `systemd` Roadmap
 
-### Phase 1 — Immediate Kubernetes Fix (~2–3 days, Low)
+### Phase 1 — Static Pod Cold-Boot Fix (**Completed in `v1.3.0`**)
 
-Unblock the circular dependency now with Static Pods while the `systemd` and v2 code foundation are built.
+The Vault `cert`-auth cold-boot workaround is shipped in `v1.3.0` via [vault-static-pod-kleidi-kms.yaml](configuration/k8s/deploy/vault-static-pod-kleidi-kms.yaml) and documented in [docs/vault.md](docs/vault.md#L660-L663); optional `kind` local-dev overlay updates remain non-blocking.
+
+---
+
+### Track 2 (near-term, `dev/v2` Phases 1–2) — Core Provider Refactor & TPM 2.0 First-Class Backend (~4–6 weeks)
+
+Elevate TPM 2.0 ahead of standalone Linux API work so the core runtime and Vault/HSM replacement evaluation happen first.
 
 | Task | Detail | Effort |
 |------|--------|--------|
-| Vault static pod manifest | Adapt [vault-pod-kleidi-kms.yaml](configuration/k8s/deploy/vault-pod-kleidi-kms.yaml) for `/etc/kubernetes/manifests/`; remove `serviceAccount` and projected token volume; switch to `cert` auth with `:vault-latest` | **Low** |
-| Vault config for cert auth | Reference [vault-config-cert.json](configuration/kleidi/cert-auth/vault-config-cert.json) (`"authmethod": "cert"`); mount host TLS certs via `VAULT_CACERT` / `VAULT_CLIENT_CERT` / `VAULT_CLIENT_KEY` | **Low** |
-| Update `kind-vault.yaml` | Add `extraMounts` for `/etc/kubernetes/manifests/kleidi-kms.yaml` and TLS certs like [kind-softhsm.yaml](configuration/k8s/kind/kind-softhsm.yaml) already does | **Low** |
+| `core.Provider` & KMSv2 resilience (Phase 1) | Refactor [startprovider.go](internal/utils/startprovider.go) around `core.Provider`, socket `0600`/`0660` permissions, non-fatal `hvault` + `LifetimeWatcher`, `pkcs11` health/close/multi-key rotation, Prometheus + OTel | **Medium** |
+| TPM 2.0 primary provider (Phase 2) | Complete [internal/providers/tpm2.go](internal/providers/tpm2.go) with `github.com/google/go-tpm` (`CGO_ENABLED=0`), `/dev/tpmrm0`, SRK + sealed versioned KEKs, non-brittle default PCR policy, and rotation | **High** |
+| HA key distribution & DR escrow (Phase 2) | Implement `TPM2_Duplicate`/`TPM2_Import` cluster KEK bootstrap + encrypted offline escrow (`kleidi tpm`) and run Vault/HSM replacement benchmarks + evaluation | **High** |
+| `swtpm` + K8s KMSv2 E2E CI (Phase 2) | Automated single-node and 3-node simulated HA `swtpm` + `etcd`/`kube-apiserver` CI verification | **Medium-High** |
 
 ---
 
-### Phase 2 — `systemd` Foundation (~2–3 weeks, Medium)
-
-Core infrastructure shared between Kubernetes and standalone Linux. This is the investment that pays off in both worlds.
+### Track 3 (`dev/v2` Phases 3–4) — `systemd` Foundation, Hardened Containers & Standalone Linux (~4–5 weeks)
 
 | Task | Detail | Effort |
 |------|--------|--------|
-| `kleidi.service` unit file | `ExecStart=/usr/bin/kleidi -provider=... -configfile=/etc/kleidi/config.json -listen=unix:///run/kleidi/kleidi.socket`; `Restart=on-failure`; `After=network.target`; optional `Before=kubelet.service` for K8s nodes | **Low** |
-| SoftHSM init as `ExecStartPre` | Port the init container [shell logic](configuration/k8s/deploy/dset-kleidi-kms.yaml#L26-L48) to `/usr/lib/kleidi/init-softhsm.sh`; run as `ExecStartPre=-/usr/lib/kleidi/init-softhsm.sh` | **Medium** |
-| Binary packaging | Add `goreleaser` or `nfpm` config to produce `.deb` and `.rpm` from [cmd/kleidi/main.go](cmd/kleidi/main.go). Note: SoftHSM uses CGO while Vault can be pure Go (`CGO_ENABLED=0`) | **Medium** |
-| CI/CD pipeline extension | Add GitHub Actions workflows in `.github/workflows/` to run `go vet`, `go test -race`, `gosec`, `grype`, multi-arch OCI images, and `.deb`/`.rpm` packages | **Medium** |
-| Credential provisioning documentation | Document TLS cert placement (`/etc/kleidi/tls/`) and rotation for Vault `cert` auth on host nodes (expanding [docs/vault.md](docs/vault.md)) | **Low** |
-| Deployment automation | Ansible role or cloud-init template: install package → place config → place TLS certs → `systemctl enable --now kleidi` | **Medium** |
+| `kleidi.service` & OS packaging (Phase 3) | `systemd` unit (`/dev/tpmrm0` / `tss` access, `sd_notify`), `ExecStartPre` SoftHSM init port, `.deb`/`.rpm`/tarball packaging (`goreleaser`/`nfpm`), VM/`swtpm` `systemd` CI | **Medium** |
+| Minimal non-root containers (Phase 3) | Single `CGO_ENABLED=0` distroless / `ubi9-micro` image serving both **TPM 2.0** and **Vault**, non-root HSM image, multi-arch (`amd64`/`arm64`), SBOM & Cosign | **Medium** |
+| Standalone Linux mode & `v2.0 GA` (Phase 4) | Standalone Linux API surface (ADR-1: local gRPC + `kleidi encrypt`/`decrypt`), Vault dynamic cert reload + AppRole, Go module bump to `/v2` | **Medium-High** |
 
 ---
 
-### Phase 3 — Standalone Linux Mode (~6–10 weeks, High — new feature work)
-
-This is the roadmap work: Kleidi as a general-purpose config encryption daemon beyond Kubernetes (expanded in [kleidiv2.md](kleidiv2.md)).
-
-| Task | Detail | Effort |
-|------|--------|--------|
-| TPM2 provider implementation | Complete [internal/providers/tpm2.go](internal/providers/tpm2.go) stubs using `github.com/google/go-tpm` (Apache-2.0) and host-native `/dev/tpmrm0` access | **High** |
-| API surface decision | The current interface is Kubernetes KMSv2 gRPC (`service.NewGRPCService` in [startprovider.go](internal/utils/startprovider.go#L41-L45)). Standalone Linux consumers will not speak KMSv2. Decide: local REST API, CLI subcommand, D-Bus, or a generic gRPC service? | **High** |
-| Provider abstraction refactor | [startprovider.go](internal/utils/startprovider.go#L21-L31) hardwires all providers to `service.NewGRPCService()`; standalone mode needs a clean `core.Provider` interface with pluggable transport adapters | **Medium-High** |
-| Socket path flexibility | [validatevar.go](internal/utils/validatevar.go#L14-L16) enforces `unix://` scheme only — may need configurable socket permissions (`0600`/`0660`), `sd_notify`, or alternative listeners for standalone use | **Low-Medium** |
-| VM/bare-metal test environment | `kind` / container QA cannot exercise `systemd` lifecycle or hardware TPM; add QEMU/libvirt + `swtpm` CI alongside systemd-free `kube-apiserver`+`etcd` QA | **High** |
-| OS packaging matrix expansion | Add Flatcar/Bottlerocket tarball builds, ARM64 cross-compilation | **Medium** |
-
----
-
-### LOE Summary
+### LOE Summary (`dev/v2`)
 
 ```
-Phase 1 — Static Pod (immediate K8s fix):               LOW     (~2–3 days)
-Phase 2 — systemd foundation (shared infrastructure):   MEDIUM  (~2–3 weeks)
-Phase 3 — Standalone Linux mode (new features):         HIGH    (~6–10 weeks)
+Track 1 (v1.3.0 Vault Static Pod + hardening):               DONE
+Track 2 (dev/v2 Phases 1–2: Core refactor + TPM 2.0 primary): ~4–6 weeks
+Track 3 (dev/v2 Phases 3–4: systemd, containers, standalone): ~4–5 weeks
 ```
 
 ---
@@ -212,16 +207,8 @@ Phase 3 — Standalone Linux mode (new features):         HIGH    (~6–10 weeks
 ## Recommendation
 
 > [!IMPORTANT]
-> With the standalone Linux roadmap confirmed, the `systemd` path transitions from "expensive detour" to **foundational investment**. It is the only option that serves both the Kubernetes circular dependency fix and the planned non-Kubernetes use case. The recommended approach is a **phased dual-track**, executed alongside the KMSv2 hardening in [kleidiv2.md](kleidiv2.md).
+> **TPM 2.0 + `systemd` converges Kubernetes and standalone Linux into one zero-dependency host runtime.** Elevating TPM 2.0 ahead of the standalone Linux API adapter lets Kleidi validate whether TPM 2.0 can replace SoftHSM and self-hosted Vault early in `v2.0-beta`, while keeping `hvault` and `pkcs11` supported for centralized policy and network HSM users.
 
-### Track 1 — Immediate (this sprint)
-Deploy **Static Pods** for both SoftHSM and Vault to eliminate the circular dependency now. SoftHSM already works this way. Vault requires switching to `cert` auth — the code (`getCertAuth()` in [hauthprovider.go](internal/providers/hauthprovider.go#L16-L20)) is already implemented and E2E-verified; only the static manifest and TLS cert provisioning workflow are needed.
-
-### Track 2 — Near-term (next milestone)
-Fix the P0/P1 KMSv2 concurrency, crash-safety, and container-hardening gaps identified in [kleidiv2.md](kleidiv2.md), and build the **systemd foundation** (Phase 2): unit file, binary packaging, SoftHSM init port, CI/CD, and deployment automation.
-
-### Track 3 — Feature milestone
-Implement **standalone Linux mode** (Phase 3): complete the TPM2 provider, design the non-KMSv2 API surface, and build the VM/`swtpm` test infrastructure.
-
-> [!WARNING]
-> The **most consequential architectural decision** ahead is the API surface for standalone Linux mode. Today, [startprovider.go](internal/utils/startprovider.go#L41-L45) binds every provider to `service.NewGRPCService()` — the Kubernetes KMSv2 gRPC protocol. Non-Kubernetes consumers will not speak this protocol. This decision (local REST, CLI, D-Bus, generic gRPC) should be finalized via ADR in [kleidiv2.md](kleidiv2.md) **before** Phase 3 begins, as it shapes the refactoring scope in `startprovider.go`, `validatevar.go`, and `main.go`.
+1. **Completed (`v1.3.0`):** Vault mTLS Static Pod support ([vault-static-pod-kleidi-kms.yaml](configuration/k8s/deploy/vault-static-pod-kleidi-kms.yaml)), concurrency/rotation hardening, `gosec`, and CI.
+2. **Next (`dev/v2` Phases 1–2):** Land the `core.Provider` refactor (`Phase 1`), then implement the **TPM 2.0 first-class provider** (`github.com/google/go-tpm`), HA `TPM2_Duplicate`/`TPM2_Import` + DR escrow tooling, and execute the Vault/HSM replacement benchmark and evaluation gate (`Phase 2`).
+3. **Follow-on (`dev/v2` Phases 3–4):** Deliver the `systemd` unit + `.deb`/`.rpm` + hardened non-root containers (`Phase 3`), finalize ADR-1 (`kleidi.crypto.v1` + CLI subcommands) for standalone Linux, and tag `v2.0.0` (`Phase 4`).

@@ -1,0 +1,346 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-packages:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install Syft for SPDX SBOM generation
+        uses: anchore/sbom-action/download-syft@v0
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          args: ${{ startsWith(github.ref, 'refs/tags/v') && 'release --clean' || 'release --snapshot --clean' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sign checksums with Cosign (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          cosign sign-blob --yes \
+            --output-signature dist/SHA256SUMS.sig \
+            --output-certificate dist/SHA256SUMS.pem \
+            dist/SHA256SUMS
+          gh release upload "${GITHUB_REF_NAME}" dist/SHA256SUMS.sig dist/SHA256SUMS.pem --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload OS packages for repo indexing
+        uses: actions/upload-artifact@v4
+        with:
+          name: kleidi-os-packages
+          path: |
+            dist/*.deb
+            dist/*.rpm
+
+      - name: Upload release artifacts on dry-run
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        uses: actions/upload-artifact@v4
+        with:
+          name: kleidi-release-snapshot
+          path: dist/
+
+  release-containers:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: pure
+            containerfile: Containerfile-kleidi-kms-pure
+            image_name: kleidi-kms-plugin
+            tag_prefix: pure-
+          - name: vault
+            containerfile: Containerfile-kleidi-kms-vault
+            image_name: kleidi-kms-plugin
+            tag_prefix: vault-
+          - name: hsm
+            containerfile: Containerfile-kleidi-kms-hsm
+            image_name: kleidi-kms-plugin
+            tag_prefix: hsm-
+          - name: init
+            containerfile: configuration/kleidi-init/Containerfile
+            image_name: kleidi-kms-init
+            tag_prefix: hsm-
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Log in to GitHub Container Registry
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image metadata
+        id: meta
+        run: |
+          OWNER_LOWER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          IMAGE="ghcr.io/${OWNER_LOWER}/${{ matrix.image_name }}"
+          TAG_VER="${GITHUB_REF_NAME:-${GITHUB_SHA::7}}"
+          IS_STABLE=false
+          if [[ "${GITHUB_REF}" == refs/tags/v* && "${TAG_VER}" != *-* ]]; then
+            IS_STABLE=true
+          fi
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+          TAGS="${IMAGE}:${{ matrix.tag_prefix }}${TAG_VER}"
+          if [ "${{ matrix.name }}" = "pure" ]; then
+            TAGS="${TAGS},${IMAGE}:${TAG_VER}"
+          fi
+          if [ "$IS_STABLE" = "true" ]; then
+            TAGS="${TAGS},${IMAGE}:${{ matrix.tag_prefix }}latest"
+          fi
+          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG_VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Build single-arch image for Grype & SPDX verification
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.containerfile }}
+          load: true
+          tags: "local/${{ matrix.name }}:verify"
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+
+      - name: Scan OCI image with Grype
+        uses: anchore/scan-action@v6
+        with:
+          image: "local/${{ matrix.name }}:verify"
+          only-fixed: true
+          fail-build: true
+          severity-cutoff: high
+
+      - name: Generate container SBOM (SPDX JSON)
+        uses: anchore/sbom-action@v0
+        with:
+          image: "local/${{ matrix.name }}:verify"
+          format: "spdx-json"
+          output-file: "kleidi-${{ matrix.name }}.spdx.json"
+          upload-artifact: true
+
+      - name: Build and push multi-arch OCI image (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.containerfile }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+
+      - name: Sign multi-arch OCI digest with Cosign
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: cosign sign --yes "${{ steps.meta.outputs.image }}@${{ steps.push.outputs.digest }}"
+
+  release-helm:
+    runs-on: ubuntu-latest
+    needs: release-packages
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Lint and package Helm chart
+        id: chart
+        run: |
+          helm lint --strict deploy/charts/kleidi
+          mkdir -p dist-helm
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            CHART_VER="${GITHUB_REF_NAME#v}"
+            APP_VER="${GITHUB_REF_NAME#v}"
+          else
+            CHART_VER="2.0.0-snapshot.${GITHUB_SHA::7}"
+            APP_VER="2.0.0-snapshot.${GITHUB_SHA::7}"
+          fi
+          helm package deploy/charts/kleidi \
+            --version "${CHART_VER}" \
+            --app-version "${APP_VER}" \
+            --destination dist-helm
+          CHART_TGZ="$(ls dist-helm/kleidi-*.tgz | head -n 1)"
+          echo "tgz=${CHART_TGZ}" >> "$GITHUB_OUTPUT"
+          echo "version=${CHART_VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Helm chart artifact on dry-run
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        uses: actions/upload-artifact@v4
+        with:
+          name: kleidi-helm-chart-snapshot
+          path: dist-helm/
+
+      - name: Push OCI Helm chart to GHCR and sign (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          OWNER_LOWER="$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          PUSH_OUT="$(helm push "${{ steps.chart.outputs.tgz }}" "oci://ghcr.io/${OWNER_LOWER}/charts" 2>&1)"
+          echo "$PUSH_OUT"
+          DIGEST="$(echo "$PUSH_OUT" | awk '/Digest:/ {print $2}' | tail -n 1)"
+          if [ -z "$DIGEST" ]; then
+            echo "ERROR: failed to extract OCI chart digest from helm push output" >&2
+            exit 1
+          fi
+          cosign sign --yes "ghcr.io/${OWNER_LOWER}/charts/kleidi@${DIGEST}"
+          gh release upload "${GITHUB_REF_NAME}" "${{ steps.chart.outputs.tgz }}" --clobber
+
+  release-pkg-repo:
+    runs-on: ubuntu-latest
+    needs: release-packages
+    permissions:
+      contents: write
+    concurrency:
+      group: gh-pages
+      cancel-in-progress: false
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          path: src
+
+      - name: Download built .deb and .rpm packages
+        uses: actions/download-artifact@v4.3.0
+        with:
+          name: kleidi-os-packages
+          path: pkg-in
+
+      - name: Install APT and RPM repository tooling
+        run: sudo apt-get update && sudo apt-get install -y dpkg-dev apt-utils createrepo-c rpm gnupg rsync
+
+      - name: Build and publish GPG-signed APT/RPM repository to gh-pages
+        id: repo
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          TMP_GNUPG="$(mktemp -d)"
+          trap 'rm -rf "$TMP_GNUPG"' EXIT
+          chmod 700 "$TMP_GNUPG"
+          export GNUPGHOME="$TMP_GNUPG"
+
+          IS_STABLE_RELEASE=false
+          if [[ "${GITHUB_REF}" == refs/tags/v* && "${GITHUB_REF_NAME}" != *-* ]]; then
+            IS_STABLE_RELEASE=true
+          fi
+
+          PUBLISH_PAGES=false
+          if [ "$IS_STABLE_RELEASE" = "true" ]; then
+            if [ -z "$GPG_PRIVATE_KEY" ]; then
+              echo "ERROR: GPG_PRIVATE_KEY secret must be configured for stable release ${GITHUB_REF_NAME}" >&2
+              exit 1
+            fi
+            printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
+            PUBLISH_PAGES=true
+          else
+            gpg --batch --passphrase '' --quick-generate-key "Kleidi Preview <ci@beezy.dev>" rsa4096 sign 1d
+            export GPG_PASSPHRASE=""
+          fi
+
+          mkdir -p gh-pages-work
+          if [ "$PUBLISH_PAGES" = "true" ]; then
+            (
+              cd gh-pages-work
+              git init -q
+              git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+              if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+                git fetch --depth 1 origin gh-pages
+                git checkout -B gh-pages origin/gh-pages
+              else
+                git checkout --orphan gh-pages
+              fi
+            )
+            rsync -a --delete \
+              --exclude='.git' \
+              --exclude='apt' \
+              --exclude='rpm' \
+              --exclude='gpg.asc' \
+              --exclude='test_site.py' \
+              src/site/ gh-pages-work/
+            src/scripts/packaging/build-pkg-repo.sh \
+              --packages-dir pkg-in \
+              --existing-dir gh-pages-work \
+              --output-dir gh-pages-work
+            (
+              cd gh-pages-work
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git add --all
+              if ! git diff --cached --quiet; then
+                git commit -s -m "chore(release): publish ${GITHUB_REF_NAME} docs and signed APT/RPM repo"
+                git push origin gh-pages
+              fi
+            )
+          else
+            rsync -a --exclude='test_site.py' src/site/ gh-pages-work/
+            src/scripts/packaging/build-pkg-repo.sh \
+              --packages-dir pkg-in \
+              --output-dir gh-pages-work
+          fi
+
+          gpg --verify gh-pages-work/apt/dists/stable/Release.gpg gh-pages-work/apt/dists/stable/Release
+          gpg --verify gh-pages-work/apt/dists/stable/InRelease
+          gpg --verify gh-pages-work/rpm/x86_64/repodata/repomd.xml.asc gh-pages-work/rpm/x86_64/repodata/repomd.xml
+          gpg --verify gh-pages-work/rpm/aarch64/repodata/repomd.xml.asc gh-pages-work/rpm/aarch64/repodata/repomd.xml
+          echo "published=${PUBLISH_PAGES}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload package repo preview on dry-run
+        if: steps.repo.outputs.published != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kleidi-pkg-repo-preview
+          path: gh-pages-work/

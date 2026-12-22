@@ -1,3 +1,5 @@
+//go:build cgo
+
 package providers
 
 import (
@@ -5,17 +7,21 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"k8s.io/kms/pkg/service"
 )
 
-func newTestGCMService(t *testing.T, id string) *pkcs11RemoteService {
+func newTestAEAD(t *testing.T, seed byte) cipher.AEAD {
 	t.Helper()
 	key := make([]byte, 32)
 	for i := range key {
-		key[i] = byte(i)
+		key[i] = byte(i) ^ seed
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -25,9 +31,17 @@ func newTestGCMService(t *testing.T, id string) *pkcs11RemoteService {
 	if err != nil {
 		t.Fatalf("cipher.NewGCM failed: %v", err)
 	}
+	return aead
+}
+
+func newTestGCMService(t *testing.T, id string) *pkcs11RemoteService {
+	t.Helper()
+	aead := newTestAEAD(t, 0)
 	return &pkcs11RemoteService{
-		keyID: id,
-		aead:  aead,
+		activeKeyID: id,
+		keys: map[string]cipher.AEAD{
+			id: aead,
+		},
 	}
 }
 
@@ -164,5 +178,158 @@ func TestNewPKCS11RemoteServiceMissingConfig(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "does-not-exist.json")
 	if _, err := NewPKCS11RemoteService(missing, keyID); err == nil {
 		t.Fatal("expected error for missing config file, got nil")
+	}
+}
+
+func TestPKCS11MultiKeyRotationAndHealth(t *testing.T) {
+	svc := &pkcs11RemoteService{
+		activeKeyID: "kleidi-v1",
+		keys: map[string]cipher.AEAD{
+			"kleidi-v1": newTestAEAD(t, 1),
+			"kleidi-v2": newTestAEAD(t, 2),
+		},
+	}
+	if svc.Name() != "pkcs11" {
+		t.Fatalf("expected Name() \"pkcs11\", got %q", svc.Name())
+	}
+
+	ctx := context.Background()
+	encV1, err := svc.Encrypt(ctx, "u1", []byte("secret-v1"))
+	if err != nil {
+		t.Fatalf("Encrypt v1 failed: %v", err)
+	}
+	if encV1.KeyID != "kleidi-v1" {
+		t.Fatalf("expected KeyID \"kleidi-v1\", got %q", encV1.KeyID)
+	}
+
+	// Simulate rotation to kleidi-v2 while keeping kleidi-v1 available for decryption.
+	svc.mu.Lock()
+	svc.activeKeyID = "kleidi-v2"
+	svc.mu.Unlock()
+
+	encV2, err := svc.Encrypt(ctx, "u2", []byte("secret-v2"))
+	if err != nil {
+		t.Fatalf("Encrypt v2 failed: %v", err)
+	}
+	if encV2.KeyID != "kleidi-v2" {
+		t.Fatalf("expected rotated KeyID \"kleidi-v2\", got %q", encV2.KeyID)
+	}
+
+	gotV1, err := svc.Decrypt(ctx, "u1", &service.DecryptRequest{
+		Ciphertext:  encV1.Ciphertext,
+		KeyID:       "kleidi-v1",
+		Annotations: encV1.Annotations,
+	})
+	if err != nil || string(gotV1) != "secret-v1" {
+		t.Fatalf("historical v1 Decrypt failed: got %q, err=%v", gotV1, err)
+	}
+
+	gotV2, err := svc.Decrypt(ctx, "u2", &service.DecryptRequest{
+		Ciphertext:  encV2.Ciphertext,
+		KeyID:       "kleidi-v2",
+		Annotations: encV2.Annotations,
+	})
+	if err != nil || string(gotV2) != "secret-v2" {
+		t.Fatalf("active v2 Decrypt failed: got %q, err=%v", gotV2, err)
+	}
+
+	if _, err := svc.Decrypt(ctx, "u3", &service.DecryptRequest{
+		Ciphertext:  encV2.Ciphertext,
+		KeyID:       "kleidi-v3",
+		Annotations: encV2.Annotations,
+	}); err == nil {
+		t.Error("expected error for unknown KeyID \"kleidi-v3\"")
+	}
+
+	svc.healthCheck = func(context.Context) error {
+		return errors.New("hsm token offline")
+	}
+	degraded, err := svc.Status(ctx)
+	if err == nil {
+		t.Fatal("expected Status error when healthCheck fails")
+	}
+	if degraded == nil || degraded.Healthz != healthNOK {
+		t.Fatalf("expected Healthz=\"nok\", got %+v", degraded)
+	}
+
+	if err := svc.Close(ctx); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+	if err := svc.Close(ctx); err != nil {
+		t.Fatalf("second Close should be idempotent, got %v", err)
+	}
+}
+
+func TestParsePKCS11KeyConfig(t *testing.T) {
+	dir := t.TempDir()
+
+	legacyPath := filepath.Join(dir, "legacy.json")
+	if err := os.WriteFile(legacyPath, []byte(`{"tokenLabel":"kleidi-kms-plugin","pin":"1234","path":"/usr/lib64/softhsm/libsofthsm.so"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	active, labels, err := parsePKCS11KeyConfig(legacyPath, keyID)
+	if err != nil {
+		t.Fatalf("legacy config failed: %v", err)
+	}
+	if active != keyID || len(labels) != 1 || labels[0] != keyID {
+		t.Fatalf("unexpected legacy parsed labels: active=%q labels=%v", active, labels)
+	}
+
+	multiPath := filepath.Join(dir, "multi.json")
+	if err := os.WriteFile(multiPath, []byte(`{"activeKeyLabel":"kleidi-v2","keyLabels":["kleidi-v1","kleidi-v2",""]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	active, labels, err = parsePKCS11KeyConfig(multiPath, keyID)
+	if err != nil {
+		t.Fatalf("multi-key config failed: %v", err)
+	}
+	if active != "kleidi-v2" || len(labels) != 2 || labels[0] != "kleidi-v2" || labels[1] != "kleidi-v1" {
+		t.Fatalf("unexpected multi-key parsed labels: active=%q labels=%v", active, labels)
+	}
+}
+
+func TestPKCS11DecryptReturnsGenericErrorOnTamper(t *testing.T) {
+	svc := newTestGCMService(t, keyID)
+	ctx := context.Background()
+	enc, err := svc.Encrypt(ctx, "u", []byte("payload"))
+	if err != nil {
+		t.Fatalf("Encrypt failed: %v", err)
+	}
+	enc.Ciphertext[len(enc.Ciphertext)-1] ^= 0xff
+	_, err = svc.Decrypt(ctx, "u", &service.DecryptRequest{Ciphertext: enc.Ciphertext, KeyID: enc.KeyID, Annotations: enc.Annotations})
+	if err == nil {
+		t.Fatal("expected error for tampered ciphertext")
+	}
+	if strings.Contains(err.Error(), "authentication failed") {
+		t.Errorf("crypto internals leaked in error: %v", err)
+	}
+}
+
+func TestPKCS11ProbeActiveKey(t *testing.T) {
+	svc := newTestGCMService(t, keyID)
+	if err := svc.probeActiveKey(context.Background()); err != nil {
+		t.Fatalf("expected healthy probe, got %v", err)
+	}
+	empty := &pkcs11RemoteService{activeKeyID: "missing", keys: map[string]cipher.AEAD{}}
+	if err := empty.probeActiveKey(context.Background()); err == nil {
+		t.Fatal("expected probe error when active key is unavailable")
+	}
+}
+
+func TestPKCS11CloseHonoursContext(t *testing.T) {
+	svc := newTestGCMService(t, keyID)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	// With no p11 context the background close completes immediately; either result is acceptable
+	// but Close must return promptly and never panic.
+	done := make(chan struct{})
+	go func() {
+		_ = svc.Close(ctx)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close did not return promptly")
 	}
 }

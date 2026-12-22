@@ -1,0 +1,115 @@
+---
+# Hardened non-root Static Pod manifest for /etc/kubernetes/manifests/ using SoftHSMv2 PKCS#11.
+#
+# Host prerequisites (Kubernetes fsGroup does not apply to hostPath volumes):
+#   sudo install -d -m 0750 -o 65532 -g 65532 /tmp/kleidi /var/lib/softhsm/tokens
+#   sudo chown root:65532 /opt/kleidi/config.json && sudo chmod 0640 /opt/kleidi/config.json
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kleidi-kms-plugin
+  namespace: kube-system
+  labels:
+    tier: control-plane
+    component: kleidi-kms-plugin
+spec:
+  hostNetwork: true
+  priorityClassName: system-cluster-critical
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  initContainers:
+    - name: kleidi-kms-init
+      # Pin to an immutable release tag (e.g. hsm-v2.0.0) in production for offline cold-boot safety.
+      image: ghcr.io/beezy-dev/kleidi-kms-init:hsm-latest
+      imagePullPolicy: IfNotPresent
+      args:
+        - /opt/kleidi/config.json
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 300m
+          memory: 256Mi
+      volumeMounts:
+        - name: softhsm-tokens
+          mountPath: /var/lib/softhsm/tokens
+        - name: kleidi-config
+          mountPath: /opt/kleidi/config.json
+          readOnly: true
+        - name: tmp
+          mountPath: /tmp
+  containers:
+    - name: kleidi-kms-plugin
+      # Pin to an immutable release tag (e.g. hsm-v2.0.0) in production for offline cold-boot safety.
+      image: ghcr.io/beezy-dev/kleidi-kms-plugin:hsm-latest
+      imagePullPolicy: IfNotPresent
+      args:
+        - -provider=softhsm
+        - -configfile=/opt/kleidi/config.json
+        - -listen=unix:///tmp/kleidi/kleidi-kms-plugin.socket
+        - -socket-mode=0600
+        - -metrics-addr=127.0.0.1:9090
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
+      livenessProbe:
+        httpGet:
+          host: 127.0.0.1
+          port: 9090
+          path: /healthz
+        initialDelaySeconds: 5
+        periodSeconds: 15
+      readinessProbe:
+        httpGet:
+          host: 127.0.0.1
+          port: 9090
+          path: /healthz
+        initialDelaySeconds: 2
+        periodSeconds: 5
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 300m
+          memory: 256Mi
+      volumeMounts:
+        - name: sock
+          mountPath: /tmp/kleidi
+        - name: kleidi-config
+          mountPath: /opt/kleidi/config.json
+          readOnly: true
+        - name: softhsm-tokens
+          mountPath: /var/lib/softhsm/tokens
+        - name: tmp
+          mountPath: /tmp
+  volumes:
+    - name: sock
+      hostPath:
+        path: /tmp/kleidi
+        type: DirectoryOrCreate
+    - name: kleidi-config
+      hostPath:
+        path: /opt/kleidi/config.json
+        type: File
+    - name: softhsm-tokens
+      hostPath:
+        path: /var/lib/softhsm/tokens
+        type: DirectoryOrCreate
+    - name: tmp
+      emptyDir: {}

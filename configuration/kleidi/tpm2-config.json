@@ -1,0 +1,12 @@
+{
+  "device": "/dev/tpmrm0",
+  "keyDir": "/var/lib/kleidi/tpm2/keys",
+  "srkHandle": "0x81000001",
+  "authValueEnv": "KLEIDI_TPM_AUTH",
+  "pcrPolicy": {
+    "enabled": false,
+    "bank": "sha256",
+    "pcrs": [7]
+  },
+  "autoInit": true
+}

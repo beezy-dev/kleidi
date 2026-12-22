@@ -1,0 +1,57 @@
+[Unit]
+Description=Kleidi KMSv2 Provider Plugin
+Documentation=https://github.com/beezy-dev/kleidi
+After=network-online.target local-fs.target
+Wants=network-online.target
+Before=kubelet.service
+
+[Service]
+Type=notify
+User=kleidi
+Group=kleidi
+SupplementaryGroups=tss
+
+Environment=KLEIDI_PROVIDER=tpm2
+Environment=KLEIDI_CONFIGFILE=/etc/kleidi/config.json
+Environment=KLEIDI_LISTEN=unix:///run/kleidi/kleidi-kms-plugin.socket
+Environment=KLEIDI_SOCKET_MODE=0660
+Environment=KLEIDI_EXTRA_ARGS=
+EnvironmentFile=-/etc/kleidi/kleidi.env
+
+RuntimeDirectory=kleidi
+RuntimeDirectoryMode=0750
+StateDirectory=kleidi
+StateDirectoryMode=0700
+ConfigurationDirectory=kleidi
+ConfigurationDirectoryMode=0750
+
+ExecStart=/usr/bin/kleidi-kms-plugin -provider=${KLEIDI_PROVIDER} -configfile=${KLEIDI_CONFIGFILE} -listen=${KLEIDI_LISTEN} -socket-mode=${KLEIDI_SOCKET_MODE} $KLEIDI_EXTRA_ARGS
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=30s
+TimeoutStopSec=15s
+
+# Hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+DevicePolicy=closed
+DeviceAllow=/dev/tpmrm0 rw
+DeviceAllow=/dev/tpm0 rw
+ReadWritePaths=/var/lib/kleidi /run/kleidi
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target
