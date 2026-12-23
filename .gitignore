@@ -26,3 +26,10 @@ go.work
 
 # Packaging output directory
 dist/
+
+# Static analysis reports
+*.sarif
+
+# Python bytecode
+__pycache__/
+*.py[cod]

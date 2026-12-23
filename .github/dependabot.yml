@@ -1,0 +1,58 @@
+version: 2
+updates:
+  - package-ecosystem: "gomod"
+    directory: "/"
+    target-branch: "dev/v2"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "UTC"
+    ignore:
+      # BSL-1.1 licensed; slated for local replacement in Phase 4.
+      - dependency-name: "github.com/hashicorp/vault/api/auth/cert"
+    groups:
+      k8s-and-grpc:
+        patterns:
+          - "k8s.io/*"
+          - "google.golang.org/*"
+        update-types:
+          - "minor"
+          - "patch"
+      observability:
+        patterns:
+          - "go.opentelemetry.io/*"
+          - "github.com/prometheus/*"
+          - "github.com/grpc-ecosystem/*"
+          - "github.com/cenkalti/backoff/*"
+        update-types:
+          - "minor"
+          - "patch"
+      providers-and-crypto:
+        patterns:
+          - "github.com/google/go-tpm*"
+          - "github.com/eclipse-keypont/*"
+          - "github.com/miekg/pkcs11*"
+          - "github.com/hashicorp/*"
+        update-types:
+          - "minor"
+          - "patch"
+      minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "dev/v2"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "UTC"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
