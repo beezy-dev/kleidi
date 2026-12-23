@@ -66,6 +66,12 @@ p {
   overflow-wrap: break-word;
 }
 
+img,
+svg {
+  max-inline-size: 100%;
+  block-size: auto;
+}
+
 h1, h2, h3, h4 {
   text-wrap: balance;
 }
@@ -132,13 +138,14 @@ code {
 
 /* Terminal Window Shell */
 .term-window {
-  max-inline-size: 74rem;
+  inline-size: 100%;
+  max-inline-size: min(100%, 106rem);
   margin-inline: auto;
   background: var(--bg);
   border: 1px solid #303036;
   border-radius: 0.625rem;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
-  overflow: hidden;
+  overflow: clip;
 }
 
 /* Header & Responsive Navigation */
@@ -601,6 +608,8 @@ code {
 
 .docs-main {
   min-inline-size: 0;
+  container-type: inline-size;
+  container-name: docs-content;
 }
 
 .docs-main h1 {
@@ -1152,14 +1161,17 @@ code {
   background: var(--code-bg);
   border: 1px solid var(--border);
   border-radius: 0.35rem;
-  padding: 0.75rem;
+  padding: clamp(0.5rem, 1.5cqi, 1rem);
   margin-block: 1rem 1.25rem;
+  overflow-x: auto;
 }
 
 .arch-figure img {
   display: block;
   inline-size: 100%;
+  max-inline-size: min(100%, 68rem);
   block-size: auto;
+  margin-inline: auto;
   border-radius: 0.25rem;
 }
 
