@@ -23,7 +23,7 @@ The code provides the following:
 | TPM 2.0 | `github.com/google/go-tpm` `v0.9.8` | Hardware `/dev/tpmrm0` & `swtpm` primary provider (`CGO_ENABLED=0`) |
 | PKCS#11 / HSM | `github.com/eclipse-keypont/crypto11` `v1.6.8` (migrated from `ThalesIgnite/crypto11`) | PKCS#11 AEAD encryption/decryption (CGO build) |
 | HashiCorp Vault | `github.com/hashicorp/vault/api` `v1.23.0` (`auth/kubernetes` `v0.12.0`, `auth/cert`, `approle`) | Transit secrets engine, dynamic TLS cert reload & Vault auth |
-| Observability | `github.com/prometheus/client_golang` `v1.25.0`, `go.opentelemetry.io/otel` `v1.48.0`, `otelgrpc` `v0.73.0` | `/metrics`, `/healthz`, and W3C trace propagation |
+| Observability | `github.com/prometheus/client_golang` `v1.25.0`, `go.opentelemetry.io/otel` / `sdk` / `otlptracegrpc` / `otlptracehttp` `v1.48.0`, `otelgrpc` `v0.73.0` | `/metrics`, `/healthz`, W3C trace propagation, and optional OTLP export |
 | Logging | `go.uber.org/zap` `v1.28.0` | Structured application logging (`stderr`) |
 
 When deployed on Kubernetes control-plane nodes (via hardened Static Pods in [deploy/k8s/](../deploy/k8s/) or host `systemd` via [deploy/systemd/kleidi.service](../deploy/systemd/kleidi.service)), Kleidi exposes the gRPC Unix socket (`/tmp/kleidi/kleidi-kms-plugin.socket` or `/run/kleidi/kleidi-kms-plugin.socket`) alongside provider-specific mounts:
@@ -32,7 +32,13 @@ When deployed on Kubernetes control-plane nodes (via hardened Static Pods in [de
 * **HashiCorp Vault (pure-Go):** `/opt/kleidi/config.json` and mTLS certs / AppRole credential files (`/etc/kleidi/tls` or projected SA tokens for `k8s` auth).
 * **SoftHSM / PKCS#11 (CGO build):** non-root `initContainer` / `ExecStartPre` (`init-softhsm.sh`), `/opt/kleidi/config.json`, and `/var/lib/softhsm/tokens`.
 
-![kleidiv0.1](images/kleidiv0.1.drawio.png)
+### Unified Runtime & Provider Architecture
+
+![Kleidi v2.0 Unified Runtime and Provider Architecture](images/arch-v2-overview.svg)
+
+### 3-Node HA TPM 2.0 & Offline DR Escrow Topology
+
+![Kleidi v2.0 3-Node HA Control-Plane TPM 2.0 and DR Escrow Topology](images/arch-v2-tpm2-ha.svg)
 
 ## Why 1.29 or later?
 ***Stability!***   

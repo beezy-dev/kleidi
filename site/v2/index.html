@@ -43,6 +43,7 @@
               <li><a href="../index.html">Home</a></li>
               <li><a href="index.html" aria-current="page">v2.x Docs</a></li>
               <li><a href="../v1/index.html">v1.x Docs</a></li>
+              <li><a href="../roadmap/index.html">Roadmap</a></li>
               <li><a href="../packages/index.html">Packages</a></li>
               <li><a href="https://github.com/beezy-dev/kleidi" target="_blank" rel="noopener noreferrer">GitHub</a></li>
               <li><a href="https://beezy.dev/" target="_blank" rel="noopener noreferrer">beezy.dev</a></li>
@@ -77,6 +78,7 @@
             <li><a href="#kubernetes">5. Kubernetes KMSv2 Deploy</a></li>
             <li><a href="#resilience">6. Resilience, Backup &amp; DR</a></li>
             <li><a href="#migration">7. Migrating from v1.x</a></li>
+            <li><a href="#changelog">8. Changelog &amp; Notice</a></li>
           </ul>
         </aside>
 
@@ -94,6 +96,16 @@
               <li><strong>Observability &amp; Resilience:</strong> Optional <code>-metrics-addr=127.0.0.1:9090</code> exposes Prometheus <code>/metrics</code> and live provider-backed <code>/healthz</code>; OpenTelemetry <code>otelgrpc</code> propagates W3C Trace Context with optional OTLP gRPC/HTTP export (<code>-otlp-endpoint</code>, <code>-otlp-protocol=grpc|http</code>, <code>-otlp-insecure</code>, or <code>OTEL_EXPORTER_OTLP_*</code>); non-fatal <code>Status()</code>, a 10s socket watchdog, and <code>systemd</code> <code>sd_notify</code> (<code>READY=1</code> / <code>STOPPING=1</code>).</li>
               <li><strong>OCI Images (Non-Root <code>65532:65532</code>):</strong> <code>ghcr.io/beezy-dev/kleidi-kms-plugin:pure-v2.0.0</code> (~21 MB distroless for <code>tpm2</code> and <code>hvault</code>) and <code>:hsm-v2.0.0</code> + <code>kleidi-kms-init:hsm-v2.0.0</code> for <code>softhsm</code>.</li>
             </ul>
+
+            <figure class="arch-figure">
+              <img src="../images/arch-v2-overview.svg" alt="Kleidi v2.0 runtime architecture diagram connecting kube-apiserver and standalone Linux CLI over a Unix socket to core.Provider and TPM 2.0, Vault, and SoftHSM backends" width="960" height="540" loading="lazy">
+              <figcaption><strong>Figure 1 — Unified Runtime &amp; Provider Architecture:</strong> Both Kubernetes KMSv2 (<code>k8s.io/kms v0.37.4</code>) and standalone Linux encryption (<code>kleidi.crypto.v1</code>) share one hardened Unix socket server, observability stack, and <code>core.Provider</code> abstraction.</figcaption>
+            </figure>
+
+            <figure class="arch-figure">
+              <img src="../images/arch-v2-tpm2-ha.svg" alt="Three-node HA Kubernetes control plane topology showing shared etcd, local Kleidi daemons, node-local TPM 2.0 SRKs, TPM2_Duplicate/Import join flow, and offline DR escrow" width="960" height="470" loading="lazy">
+              <figcaption><strong>Figure 2 — 3-Node HA TPM 2.0 &amp; Offline DR Escrow Topology:</strong> Joining control-plane nodes set <code>"autoInit": false</code> and receive the identical cluster KEK sealed under their own TPM SRK via <code>TPM2_Duplicate</code>/<code>TPM2_Import</code>, backed by offline PBKDF2-SHA256 escrow.</figcaption>
+            </figure>
           </section>
 
           <section id="systemd" class="lip-section">
@@ -403,6 +415,63 @@ resources:
                   </tr>
                 </tbody>
               </table>
+            </div>
+          </section>
+
+          <section id="changelog" class="lip-section">
+            <div class="lip-sec-head">
+              <h2>8. v2.x Changelog &amp; Third-Party Notice</h2>
+              <span class="lip-sec-tag">v2.0.0 &middot; Apache-2.0</span>
+            </div>
+            <p>
+              Summary of release <strong><code>v2.0.0</code></strong> (previewed at <code>v2.0.0-rc.3</code>), including capabilities, known limitations, fixed and open bugs, and compiled third-party attributions.
+            </p>
+            <div class="changelog-grid">
+              <article class="changelog-card changelog-card--new">
+                <h3>What's New (v2.0.0)</h3>
+                <ul>
+                  <li>Unified <code>core.Provider</code> interface and gRPC server (<code>-mode=kmsv2|standalone|both</code>) with explicit <code>0600</code>/<code>0660</code> socket permissions and 10s socket watchdog.</li>
+                  <li>Pure-Go <strong>TPM 2.0</strong> backend (<code>CGO_ENABLED=0</code>, <code>go-tpm v0.9.8</code>) with versioned sealed KEKs, <code>TPM2_Duplicate</code>/<code>Import</code> HA join, and offline PBKDF2-SHA256 (600k) DR escrow.</li>
+                  <li>Native Linux <code>systemd</code> packages (<code>.deb</code>, <code>.rpm</code>, <code>.tar.gz</code>), hardened non-root containers (<code>65532:65532</code>), Helm v3 chart, and 9 Kustomize v5 overlays.</li>
+                  <li>Standalone Linux CLI &amp; gRPC API (<code>kleidi.crypto.v1</code>), Vault AppRole + zero-restart TLS cert reload, SoftHSM multi-label rotation, Prometheus <code>/metrics</code>, and optional OTLP gRPC/HTTP tracing.</li>
+                </ul>
+              </article>
+
+              <article class="changelog-card changelog-card--limit">
+                <h3>Limitations</h3>
+                <ul>
+                  <li><strong>Multi-node TPM HA requires manual join ceremony:</strong> Joining nodes must set <code>"autoInit": false</code> and import wrapped KEKs via <code>export-srk</code> / <code>wrap-for-node</code> / <code>import-bundle</code>.</li>
+                  <li><strong>Cold-start unseal scales linearly:</strong> Discrete silicon TPMs take ~<code>212 ms</code> per sealed KEK on startup (<code>ST33KTPM2XSPI</code> measured <code>1.49 s</code> for 7 keys); no automated <code>tpm prune</code> CLI yet (planned for <code>v2.1</code>).</li>
+                  <li><strong>PCR binding defaults off:</strong> <code>pcrPolicy.enabled</code> defaults to <code>false</code> (ADR-8) to avoid OS kernel/initrd upgrade lockouts; signed <code>TPM2_PolicyAuthorize</code> is planned for <code>v2.1</code>.</li>
+                  <li><strong>SoftHSM requires CGO:</strong> The <code>softhsm</code> provider requires <code>CGO_ENABLED=1</code> / <code>-tags pkcs11</code> (<code>:hsm-v2.0.0</code> image), not the pure-Go distroless image or default <code>.deb</code>/<code>.rpm</code>.</li>
+                </ul>
+              </article>
+
+              <article class="changelog-card changelog-card--bugs">
+                <h3>Fixed &amp; Known Bugs</h3>
+                <ul>
+                  <li><strong>Fixed in v2.0.0:</strong> Strict <code>hvault</code> <code>Decrypt</code> cross-checking of <code>req.KeyID</code> version against <code>vault:v&lt;N&gt;:</code> ciphertext and Transit metadata; removed all <code>os.Exit(1)</code> calls from provider code; replaced heavy Vault <code>Status()</code> polls with lightweight reads + background <code>LifetimeWatcher</code>.</li>
+                  <li><strong>Fixed in v2.0.0:</strong> Added <code>probeActiveKey</code> AEAD health check and <code>Close()</code> cleanup for PKCS#11; atomic <code>fsync</code> keystore writes with rotation rollback; Cockpit <code>:9090</code> collision guidance on Fedora Server (use <code>127.0.0.1:19090</code>).</li>
+                  <li><strong>Known / Pending QA:</strong> Multi-VM cross-TPM HA suite (<code>HA-01</code>–<code>HA-04</code>) and physical OS/kernel upgrade reboot test (<code>HW-04</code>) are still pending before final GA sign-off.</li>
+                </ul>
+              </article>
+
+              <article class="changelog-card changelog-card--notice">
+                <h3>Third-Party Notice (v2.x)</h3>
+                <p>
+                  Kleidi is licensed under <strong>Apache-2.0</strong>. The complete, deterministically generated list of compiled Go module dependencies and licenses for <code>github.com/beezy-dev/kleidi/v2</code> is published with every release:
+                </p>
+                <div class="lip-links">
+                  <a href="NOTICE.txt" class="lip-btn primary">View v2.x NOTICE.txt</a>
+                  <a href="https://github.com/beezy-dev/kleidi/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" class="lip-btn">LICENSE (Apache-2.0)</a>
+                </div>
+                <details class="notice-details">
+                  <summary>License summary for v2.x compiled dependencies</summary>
+                  <p>
+                    Includes Apache-2.0 (<code>go-tpm</code>, <code>k8s.io/kms</code>, <code>grpc</code>, <code>prometheus</code>, <code>opentelemetry</code>), MIT (<code>crypto11</code>, <code>zap</code>), BSD-2/3-Clause (<code>golang.org/x/*</code>, <code>protobuf</code>, <code>pkcs11</code>), and MPL-2.0 (<code>hashicorp/vault/api</code>).
+                  </p>
+                </details>
+              </article>
             </div>
           </section>
         </div>
