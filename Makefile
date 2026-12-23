@@ -34,7 +34,7 @@ notice-check: ## verify NOTICE file is up to date
 	./scripts/generate-notice.sh --check
 
 test-scripts: ## run unit tests for repository scripts
-	python3 -m unittest discover -s scripts -p 'test_*.py' -v
+	python3 -B -m unittest discover -s scripts -p 'test_*.py' -v
 
 qa: ## run repeatable end-to-end QA suite
 	./scripts/qa/run-e2e-qa.sh

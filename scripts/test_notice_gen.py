@@ -92,9 +92,20 @@ class TestDetectLicense(unittest.TestCase):
                 "LICENSE",
                 'License text copyright (c) 2020 MariaDB Corporation Ab, All Rights Reserved.\n'
                 '"Business Source License" is a trademark of MariaDB Corporation Ab.\n\n'
-                "Licensor: International Business Machines Corporation (IBM)\n",
+                "Licensor: International Business Machines Corporation (IBM)\n"
+                "Business Source License 1.1\n",
             )
             self.assertEqual(notice_gen.detect_license(d), "BSL-1.1")
+
+    def test_bsl_other_version_returns_unknown(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._write_license(
+                d,
+                "LICENSE",
+                'License text copyright (c) 2026 Example Corp.\n'
+                "Business Source License 2.0\n",
+            )
+            self.assertEqual(notice_gen.detect_license(d), "UNKNOWN")
 
     def test_unknown_unrecognized_text(self):
         with tempfile.TemporaryDirectory() as d:
@@ -221,6 +232,20 @@ class TestParseAndRender(unittest.TestCase):
         self.assertIn("Upstream NOTICE Excerpts", rendered)
         self.assertIn("--- example.com/a v1.0.0 ---\nCopyright Example A", rendered)
         self.assertNotIn("--- example.com/z v2.0.0 ---", rendered)
+
+
+class TestMain(unittest.TestCase):
+    def test_empty_stdin_fails_with_error(self):
+        orig_stdin, orig_stderr = sys.stdin, sys.stderr
+        buf_err = io.StringIO()
+        try:
+            sys.stdin = io.StringIO("")
+            sys.stderr = buf_err
+            code = notice_gen.main()
+        finally:
+            sys.stdin, sys.stderr = orig_stdin, orig_stderr
+        self.assertEqual(code, 1)
+        self.assertIn("no third-party Go modules parsed", buf_err.getvalue())
 
 
 if __name__ == "__main__":

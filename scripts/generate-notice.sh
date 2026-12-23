@@ -15,7 +15,7 @@ fi
 TMP_FILE="$(mktemp)"
 trap 'rm -f "$TMP_FILE"' EXIT
 
-go list -deps -json ./cmd/kleidi | python3 "$ROOT_DIR/scripts/notice_gen.py" > "$TMP_FILE"
+CGO_ENABLED=1 go list -deps -json ./cmd/kleidi | python3 "$ROOT_DIR/scripts/notice_gen.py" > "$TMP_FILE"
 
 if [[ "$MODE" == "check" ]]; then
   FAILED=0
@@ -26,8 +26,11 @@ if [[ "$MODE" == "check" ]]; then
     echo "ERROR: NOTICE file is out of date. Run ./scripts/generate-notice.sh" >&2
     FAILED=1
   fi
-  if [[ -f "$ROOT_DIR/site/v2/NOTICE.txt" ]]; then
-    if ! diff -u "$ROOT_DIR/site/v2/NOTICE.txt" "$TMP_FILE"; then
+  if [[ -d "$ROOT_DIR/site/v2" ]]; then
+    if [[ ! -f "$ROOT_DIR/site/v2/NOTICE.txt" ]]; then
+      echo "ERROR: site/v2/NOTICE.txt is missing. Run ./scripts/generate-notice.sh" >&2
+      FAILED=1
+    elif ! diff -u "$ROOT_DIR/site/v2/NOTICE.txt" "$TMP_FILE"; then
       echo "ERROR: site/v2/NOTICE.txt is out of date. Run ./scripts/generate-notice.sh" >&2
       FAILED=1
     fi

@@ -96,7 +96,7 @@ def detect_license(mod_dir):
             return "Apache-2.0"
         if "mozilla public license" in low and "2.0" in low:
             return "MPL-2.0"
-        if "business source license" in low:
+        if "business source license 1.1" in low:
             return "BSL-1.1"
         if "permission is hereby granted, free of charge" in low and (
             "mit license" in low or "the above copyright notice" in low
@@ -221,6 +221,9 @@ def render_notice(resolved_modules):
 def main():
     raw = sys.stdin.read()
     modules = parse_go_list_deps(raw)
+    if not modules:
+        sys.stderr.write("ERROR: no third-party Go modules parsed from stdin\n")
+        return 1
     resolved = {}
     for path, mod in modules.items():
         resolved[path] = {

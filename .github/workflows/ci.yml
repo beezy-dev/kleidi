@@ -8,6 +8,7 @@ on:
       - "dev/*"
       - "feat/*"
       - "v2/*"
+      - "chore/*"
     tags:
       - "v*"
   pull_request:
@@ -51,7 +52,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y swtpm swtpm-tools
 
       - name: Download Go modules and verify NOTICE
-        run: go mod download && ./scripts/generate-notice.sh --check && python3 -m unittest discover -s scripts -p 'test_*.py' -v
+        run: go mod download && ./scripts/generate-notice.sh --check && python3 -B -m unittest discover -s scripts -p 'test_*.py' -v
 
       - name: Verify pure-Go tests and binary build (CGO_ENABLED=0)
         run: |
@@ -113,6 +114,7 @@ jobs:
           upload-release-assets: false
 
   tpm2-e2e:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -130,6 +132,7 @@ jobs:
         run: ./scripts/qa/run-tpm2-qa.sh
 
   packages-and-systemd:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -299,6 +302,7 @@ jobs:
           upload-release-assets: false
 
   helm-and-kustomize:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -314,6 +318,7 @@ jobs:
         run: ./scripts/qa/test-k8s-manifests.sh
 
   site-and-pkg-repo:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
