@@ -1,6 +1,6 @@
 default: help
 
-.PHONY: help vet gosec test test-k8s test-site build build-dev scan notice notice-check pkg qa qa-tpm2 commit
+.PHONY: help vet gosec vulncheck test test-k8s test-site build build-dev scan notice notice-check pkg qa qa-tpm2 commit
 
 help: ## show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "%-12s %s\n", $$1, $$2}'
@@ -10,6 +10,10 @@ vet: ## run go vet
 
 gosec: ## run gosec static security scan
 	go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 ./...
+
+vulncheck: ## run govulncheck vulnerability scan (pure-Go and CGO)
+	CGO_ENABLED=0 go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+	CGO_ENABLED=1 go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
 test: ## run unit tests with race detector
 	go test -race -v ./...

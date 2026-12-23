@@ -11,11 +11,31 @@ on:
     tags:
       - "v*"
   pull_request:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  govulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run govulncheck (pure-Go)
+        run: CGO_ENABLED=0 go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+      - name: Run govulncheck (CGO)
+        run: CGO_ENABLED=1 go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
   test-and-scan:
     runs-on: ubuntu-latest
     steps:
