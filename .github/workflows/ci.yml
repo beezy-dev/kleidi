@@ -51,7 +51,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y swtpm swtpm-tools
 
       - name: Download Go modules and verify NOTICE
-        run: go mod download && ./scripts/generate-notice.sh --check
+        run: go mod download && ./scripts/generate-notice.sh --check && python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
       - name: Verify pure-Go tests and binary build (CGO_ENABLED=0)
         run: |
