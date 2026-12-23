@@ -172,7 +172,7 @@ Third-party Go module dependencies compiled into `./cmd/kleidi` must use an allo
 
 - **Allowed:** `Apache-2.0`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`
 - **Automated enforcement:** `make notice-check` runs [`scripts/generate-notice.sh --check`](../scripts/generate-notice.sh) (backed by [`scripts/notice_gen.py`](../scripts/notice_gen.py)) and fails on `UNKNOWN` licenses, unlisted licenses, or unexpected license changes on excepted modules. It also keeps `NOTICE` and `site/v2/NOTICE.txt` in sync.
-- **Audited exceptions:** Temporary entries in `LICENSE_EXCEPTIONS` in `scripts/notice_gen.py` cover the existing HashiCorp Vault SDK `MPL-2.0` modules and `github.com/hashicorp/vault/api/auth/cert` (`BSL-1.1`), which are tracked for removal in the dependency posture plan.
+- **Audited exceptions:** Temporary entries in `LICENSE_EXCEPTIONS` in `scripts/notice_gen.py` cover the existing HashiCorp Vault SDK `MPL-2.0` modules and `github.com/hashicorp/vault/api/auth/cert` (`BSL-1.1`), which are tracked for removal in [docs/dependency-posture.md](dependency-posture.md).
 - **Script unit tests:** Run `make test-scripts` after modifying `scripts/notice_gen.py`.
 
 ### Local Verification Checklist

@@ -42,6 +42,8 @@ The repository is built on Go `1.27.5` and verified with [Grype](https://github.
 - Container image scan: `grype docker-archive:<image.tar> --only-fixed --fail-on high` (0 Critical/High fixed CVEs; all runtime images execute as non-root `65532:65532`)
 - Static security analysis: `make gosec` (`go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 ./...`, 0 issues)
 - License policy gate: `make notice-check` (`./scripts/generate-notice.sh --check` via `scripts/notice_gen.py`, enforcing allowed SPDX licenses `Apache-2.0`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC` with explicit audited exceptions for Vault SDK `MPL-2.0` modules and `BSL-1.1` `github.com/hashicorp/vault/api/auth/cert`, and keeping `NOTICE` / `site/v2/NOTICE.txt` in sync)
+- Dependency updates: [`.github/dependabot.yml`](../.github/dependabot.yml) opens weekly grouped PRs against `dev/v2` for Go modules and GitHub Actions (ignoring `github.com/hashicorp/vault/api/auth/cert` until its local replacement)
+- Dependency posture & license audit: see [Dependency Posture](dependency-posture.md) (latest full 8-phase E2E QA report: [qa-96df0db.md](qa/qa-96df0db.md))
 - Automated CI checks: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs `govulncheck` (pure-Go & CGO, plus weekly schedule), `go vet`, `gosec`, `notice-check`, script unit tests, `go test -race`, pure-Go & CGO builds, `systemd` `.deb` verification, hardened container builds, SBOM generation, and Grype scans on pushes and pull requests
 
 All direct and transitive Go module dependencies are maintained at patched versions with zero known CVEs reported by Grype and zero reachable vulnerabilities reported by `govulncheck`.
