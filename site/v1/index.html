@@ -43,6 +43,7 @@
               <li><a href="../index.html">Home</a></li>
               <li><a href="../v2/index.html">v2.x Docs</a></li>
               <li><a href="index.html" aria-current="page">v1.x Docs</a></li>
+              <li><a href="../roadmap/index.html">Roadmap</a></li>
               <li><a href="../packages/index.html">Packages</a></li>
               <li><a href="https://github.com/beezy-dev/kleidi" target="_blank" rel="noopener noreferrer">GitHub</a></li>
               <li><a href="https://beezy.dev/" target="_blank" rel="noopener noreferrer">beezy.dev</a></li>
@@ -76,6 +77,7 @@
             <li><a href="#softhsm">4. SoftHSM / PKCS#11</a></li>
             <li><a href="#encryption-config">5. EncryptionConfiguration</a></li>
             <li><a href="#upgrade">6. Upgrading to v2.0</a></li>
+            <li><a href="#changelog">7. Changelog &amp; Notice</a></li>
           </ul>
         </aside>
 
@@ -235,6 +237,62 @@ resources:
             <div class="lip-links">
               <a href="../v2/index.html#migration" class="lip-btn primary">View Full v2.0 Migration Guide</a>
               <a href="https://github.com/beezy-dev/kleidi/tree/release-1.3" target="_blank" rel="noopener noreferrer" class="lip-btn">Browse release-1.3 Branch</a>
+            </div>
+          </section>
+
+          <section id="changelog" class="lip-section">
+            <div class="lip-sec-head">
+              <h2>7. v1.x Changelog &amp; Third-Party Notice</h2>
+              <span class="lip-sec-tag">v1.3.0 &middot; release-1.3</span>
+            </div>
+            <p>
+              Release history, limitations, bugs, and compiled third-party attributions for the <code>v1.x</code> maintenance line (latest tag <code>v1.3.0</code> on branch <code>release-1.3</code>).
+            </p>
+            <div class="changelog-grid">
+              <article class="changelog-card changelog-card--new">
+                <h3>What's New (v1.3.0)</h3>
+                <ul>
+                  <li>Backported non-breaking KMSv2 concurrency and spec-compliance hardening on Go <code>1.27.5</code> and <code>k8s.io/kms v0.37.4</code>.</li>
+                  <li>Added additive Vault mTLS <code>cert</code> auth Static Pod manifest for cold-boot control-plane recovery.</li>
+                  <li>Added GitHub Actions CI checks, <code>gosec</code> (0 issues), race-detector unit tests, and Grype scanning.</li>
+                  <li>Previous releases: <code>v1.2.1</code> (dependency/CVE maintenance), <code>v1.2.0</code> (Vault &amp; dependency updates), <code>v1.1.0</code> (initial KMSv2 stability improvements).</li>
+                </ul>
+              </article>
+
+              <article class="changelog-card changelog-card--limit">
+                <h3>Limitations</h3>
+                <ul>
+                  <li><strong>No TPM 2.0 backend:</strong> Only HashiCorp Vault Transit (<code>k8s</code> / mTLS <code>cert</code>) and SoftHSM / PKCS#11 are supported.</li>
+                  <li><strong>Single-key SoftHSM only:</strong> Zero-downtime multi-label rotation (<code>keyLabels[]</code>) requires upgrading to <code>v2.0.0</code>.</li>
+                  <li><strong>Container-only distribution:</strong> No native <code>.deb</code>/<code>.rpm</code> packages, <code>systemd</code> <code>sd_notify</code> unit, Helm chart, or standalone Linux CLI.</li>
+                  <li><strong>No Vault AppRole or dynamic TLS reload:</strong> Client certificate rotation requires restarting the pod.</li>
+                </ul>
+              </article>
+
+              <article class="changelog-card changelog-card--bugs">
+                <h3>Fixed &amp; Known Bugs</h3>
+                <ul>
+                  <li><strong>Fixed in v1.3.0:</strong> Eliminated data race on Vault <code>LatestKeyID</code> with <code>sync.RWMutex</code>; synced key ID during Vault Transit rotation; added <code>req.KeyID</code> validation in Vault <code>Decrypt()</code>; fixed <code>RenewOwnToken</code> payload format and cancel-aware retry backoff; cleared <code>gosec</code> <code>G407</code> finding.</li>
+                  <li><strong>Known in v1.3.x (fixed in v2.0.0):</strong> SoftHSM <code>Status()</code> returns static <code>"ok"</code> without probing the HSM key; Vault <code>Status()</code> performs multiple HTTP calls per poll; Unix socket uses default process umask instead of explicit <code>0600</code>/<code>0660</code>; no Prometheus <code>/metrics</code> or OpenTelemetry tracing.</li>
+                </ul>
+              </article>
+
+              <article class="changelog-card changelog-card--notice">
+                <h3>Third-Party Notice (v1.x)</h3>
+                <p>
+                  Kleidi <code>v1.x</code> is licensed under <strong>Apache-2.0</strong>. The third-party Go module inventory matching branch <code>release-1.3</code> (tag <code>v1.3.0</code>, module <code>github.com/beezy-dev/kleidi</code>) is available below:
+                </p>
+                <div class="lip-links">
+                  <a href="NOTICE.txt" class="lip-btn primary">View v1.x NOTICE.txt</a>
+                  <a href="https://github.com/beezy-dev/kleidi/blob/release-1.3/LICENSE" target="_blank" rel="noopener noreferrer" class="lip-btn">LICENSE (Apache-2.0)</a>
+                </div>
+                <details class="notice-details">
+                  <summary>License summary for v1.x dependencies</summary>
+                  <p>
+                    Includes Apache-2.0 (<code>k8s.io/kms</code>, <code>grpc</code>, <code>go-jose</code>), MIT (<code>crypto11</code>, <code>zap</code>, <code>backoff/v4</code>), BSD-2/3-Clause (<code>golang.org/x/*</code>, <code>protobuf</code>, <code>pkcs11</code>), and MPL-2.0 (<code>hashicorp/vault/api</code>).
+                  </p>
+                </details>
+              </article>
             </div>
           </section>
         </div>

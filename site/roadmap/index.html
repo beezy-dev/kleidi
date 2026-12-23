@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Roadmap (v2.0 GA to v2.3+) // Kleidi — beezy.dev</title>
+  <meta name="description" content="Forward-looking roadmap for Kleidi: v2.0.0 GA closeout, TPM 2.0 policy and key-pruning tools (v2.1), pure-Go Cloud KMS backends (v2.2), and long-term evolution (v2.3+).">
+
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://kleidi.beezy.dev/roadmap/">
+  <meta property="og:title" content="Roadmap (v2.0 GA to v2.3+) // Kleidi">
+  <meta property="og:description" content="Release tracks and upcoming milestones for Kleidi KMSv2 and standalone Linux host encryption.">
+
+  <link rel="icon" type="image/png" href="../images/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;0,800;1,700;1,800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../assets/style.css">
+</head>
+
+<body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <div class="term-window">
+    <header class="term-header site-header is-wide">
+      <div class="term-bar-top header-inner">
+        <div class="term-bar-left">
+          <div class="term-dots" aria-hidden="true">
+            <span class="term-dot term-dot-red"></span>
+            <span class="term-dot term-dot-amber"></span>
+            <span class="term-dot term-dot-green"></span>
+          </div>
+          <a href="../index.html" class="term-cmd"><span class="term-cmd-prompt" aria-hidden="true">&gt;</span>./kleidi-docs</a>
+        </div>
+
+        <div class="header-actions">
+          <nav class="site-nav" aria-label="Primary">
+            <button class="menu-button" type="button" popovertarget="site-menu" popovertargetaction="toggle" aria-controls="site-menu">
+              <span>Menu</span>
+            </button>
+            <ul id="site-menu" class="site-menu">
+              <li><a href="../index.html">Home</a></li>
+              <li><a href="../v2/index.html">v2.x Docs</a></li>
+              <li><a href="../v1/index.html">v1.x Docs</a></li>
+              <li><a href="index.html" aria-current="page">Roadmap</a></li>
+              <li><a href="../packages/index.html">Packages</a></li>
+              <li><a href="https://github.com/beezy-dev/kleidi" target="_blank" rel="noopener noreferrer">GitHub</a></li>
+              <li><a href="https://beezy.dev/" target="_blank" rel="noopener noreferrer">beezy.dev</a></li>
+            </ul>
+          </nav>
+          <button type="button" id="a11y-badge" class="a11y-btn" aria-pressed="false">
+            <span id="a11y-badge-label">A11Y: WCAG-AA</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="version-strip">
+        <div class="version-links">
+          <span class="version-label">Docs Track:</span>
+          <a href="../v2/index.html" class="version-pill">v2.x <span class="lip-badge lip-badge--active">v2.0.0 Latest</span></a>
+          <a href="../v1/index.html" class="version-pill">v1.x <span class="lip-badge lip-badge--paused">v1.3.x Maintenance</span></a>
+        </div>
+        <span class="lip-sec-tag">looking forward &middot; v2.0 GA &rarr; v2.3+</span>
+      </div>
+      <div id="a11y-status" class="visually-hidden" aria-live="polite"></div>
+    </header>
+
+    <main id="main-content" class="term-body" tabindex="-1">
+      <div class="docs-layout">
+        <aside class="docs-toc" aria-label="On this page">
+          <div class="docs-toc-title">On this page</div>
+          <ul>
+            <li><a href="#tracks">1. Release Tracks</a></li>
+            <li><a href="#v20-ga">2. v2.0.0 GA Closeout</a></li>
+            <li><a href="#v21">3. v2.1 TPM &amp; Linux DX</a></li>
+            <li><a href="#v22">4. v2.2 Cloud &amp; Enterprise KMS</a></li>
+            <li><a href="#v23">5. v2.3+ Long-Term Direction</a></li>
+          </ul>
+        </aside>
+
+        <div class="docs-main">
+          <section id="tracks" class="lip-section">
+            <div class="lip-sec-head">
+              <h1>Kleidi Roadmap</h1>
+              <span class="lip-badge lip-badge--rd">Forward-Looking Plan</span>
+            </div>
+            <p>
+              Kleidi's roadmap focuses on zero-trust, pure-Go (<code>CGO_ENABLED=0</code>) key custody across Kubernetes KMSv2 and standalone Linux hosts—eliminating external infrastructure dependencies where hardware TPM 2.0 is present while adding native cloud and enterprise KMS backends behind <code>core.Provider</code>.
+            </p>
+            <div tabindex="0" role="region" aria-labelledby="tracks-table-cap" class="table-wrapper">
+              <table class="data-table">
+                <caption id="tracks-table-cap">Kleidi release tracks and support status</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Track</th>
+                    <th scope="col">Branch / Tag</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Scope</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row"><code>v2.x</code></th>
+                    <td data-label="Branch / Tag"><code>main</code> / <code>v2.0.0-rc.3</code> &rarr; <code>v2.0.0</code></td>
+                    <td data-label="Status">Active Track</td>
+                    <td data-label="Scope">Pure-Go TPM 2.0, Vault (<code>cert</code>/<code>approle</code>/<code>k8s</code>), SoftHSM rotation, <code>systemd</code> packages, Standalone CLI, Helm &amp; Kustomize, OTLP</td>
+                  </tr>
+                  <tr>
+                    <th scope="row"><code>v1.3.x</code></th>
+                    <td data-label="Branch / Tag"><code>release-1.3</code> / <code>v1.3.0</code></td>
+                    <td data-label="Status">Maintenance</td>
+                    <td data-label="Scope">Security &amp; CVE backports only for legacy Vault Transit and single-key SoftHSM containers</td>
+                  </tr>
+                  <tr>
+                    <th scope="row"><code>v1.0–v1.2</code></th>
+                    <td data-label="Branch / Tag">Historical tags</td>
+                    <td data-label="Status">End of Life</td>
+                    <td data-label="Scope">Upgrade to <code>v1.3.0</code> (non-breaking) or <a href="../v2/index.html#migration"><code>v2.0.0</code></a></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section id="v20-ga" class="roadmap-phase roadmap-phase--active">
+            <div class="roadmap-phase-head">
+              <h2>2. v2.0.0 GA Closeout</h2>
+              <span class="lip-badge lip-badge--active">In Progress</span>
+            </div>
+            <p>
+              All engineering deliverables, CI checks, single-VM <code>.deb</code>/<code>.rpm</code> resilience suites (<code>RES-01</code>–<code>RES-11</code>), discrete silicon benchmarks (<code>HW-01</code>–<code>HW-03</code>), and the <code>v2.0.0-rc.3</code> release pipeline are complete. Final gates before cutting signed GA tag <code>v2.0.0</code>:
+            </p>
+            <ul class="docs-list">
+              <li><strong>Multi-VM Cross-TPM HA &amp; DR (<code>HA-01</code>–<code>HA-04</code>):</strong> Automated cross-node <code>export-srk</code> &rarr; <code>wrap-for-node</code> &rarr; <code>import-bundle</code>, live rotation sync, anti-downgrade checks, stolen-backup rejection, and cross-TPM <code>escrow-recover</code> between Ubuntu (<code>.deb</code>) and Fedora (<code>.rpm</code>) VMs.</li>
+              <li><strong>Host TPM Passthrough &amp; Reboot Upgrade (<code>HW-04</code>):</strong> Verify default non-PCR-brittle policy across a real OS/kernel upgrade and reboot on physical hardware.</li>
+              <li><strong>Release Polish:</strong> Curated <code>docs/releases/v2.0.0.md</code> header injected by GoReleaser, merge release-notes automation, and publish signed GA APT/DNF feeds to <code>https://kleidi.beezy.dev</code>.</li>
+            </ul>
+          </section>
+
+          <section id="v21" class="roadmap-phase roadmap-phase--next">
+            <div class="roadmap-phase-head">
+              <h2>3. v2.1 — TPM 2.0 Operations &amp; Standalone DX</h2>
+              <span class="lip-badge lip-badge--paused">Planned</span>
+            </div>
+            <p>
+              Day-2 operational ergonomics informed by discrete silicon hardware testing (<code>STM ST33KTPM2XSPI</code> measured ~<code>212 ms</code> cold unseal per sealed KEK) and host-encryption adoption:
+            </p>
+            <ul class="docs-list">
+              <li><strong><code>kleidi tpm list</code> &amp; <code>kleidi tpm prune</code>:</strong> Safely inspect active vs. retired historical KEKs and archive/remove unreferenced keys after <code>etcd</code> re-encryption so cold daemon startup stays sub-second.</li>
+              <li><strong>Signed <code>TPM2_PolicyAuthorize</code> PCR Policies:</strong> Enable UEFI Secure Boot / PCR 7 sealing while surviving planned firmware and kernel updates through signed policy updates instead of escrow recovery.</li>
+              <li><strong><code>KEP-4192</code> Storage Version Migrator Integration:</strong> Ready-to-use manifests and Helm hooks for automated <code>etcd</code> Secret re-encryption following KEK rotation.</li>
+              <li><strong>Standalone Linux SDKs &amp; Helpers:</strong> Lightweight Go and Python client libraries wrapping <code>kleidi.crypto.v1</code> over Unix socket, plus a <code>systemd-creds</code>-style integration pattern for host services.</li>
+            </ul>
+          </section>
+
+          <section id="v22" class="roadmap-phase">
+            <div class="roadmap-phase-head">
+              <h2>4. v2.2 — Pure-Go Cloud &amp; Enterprise KMS Backends</h2>
+              <span class="lip-badge lip-badge--rd">Planned</span>
+            </div>
+            <p>
+              New backends implemented behind <code>core.Provider</code> using Apache-2.0 or MIT SDKs with zero CGO dependencies:
+            </p>
+            <ul class="docs-list">
+              <li><strong>AWS KMS:</strong> Envelope encryption via <code>aws-sdk-go-v2/service/kms</code> supporting IRSA, EKS Pod Identity, and IMDSv2.</li>
+              <li><strong>Azure Key Vault:</strong> Modern pure-Go backend (<code>azkeys</code> + <code>azidentity</code>) replacing the legacy <code>azurekms</code> experiment.</li>
+              <li><strong>Google Cloud KMS:</strong> Support via <code>cloud.google.com/go/kms</code> with Workload Identity Federation and Application Default Credentials.</li>
+              <li><strong>Delinea Integration:</strong> Enterprise secret &amp; key custody connector built on the same unified <code>core.Provider</code> contract.</li>
+            </ul>
+          </section>
+
+          <section id="v23" class="roadmap-phase roadmap-phase--future">
+            <div class="roadmap-phase-head">
+              <h2>5. v2.3+ — Long-Term Architecture Evolution</h2>
+              <span class="lip-badge lip-badge--deprecated">Exploring</span>
+            </div>
+            <ul class="docs-list">
+              <li><strong>Default Provider Evaluation:</strong> Assess promoting <code>tpm2</code> as the default <code>-provider</code> value and simplifying or deprecating SoftHSM container initialization complexity while retaining hardware PKCS#11 HSM support.</li>
+              <li><strong>Remote Attestation &amp; Fleet Join Automation:</strong> Explore automated TPM attestation workflows for zero-touch HA control-plane node joining and hardware-lifecycle rotation.</li>
+              <li><strong>Continuous Supply-Chain Hardening:</strong> Maintain zero High/Critical CVEs, deterministic SPDX/CycloneDX SBOMs, SLSA-aligned provenance, and automated kernel/distro compatibility testing.</li>
+            </ul>
+            <div class="lip-links">
+              <a href="https://github.com/beezy-dev/kleidi/blob/main/kleidiv2.md" target="_blank" rel="noopener noreferrer" class="lip-btn primary">Read Full Architecture Plan (kleidiv2.md)</a>
+              <a href="https://github.com/beezy-dev/kleidi/issues" target="_blank" rel="noopener noreferrer" class="lip-btn">Propose a Feature on GitHub</a>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <footer class="lip-footer-wrap">
+      <div class="lip-statusbar">
+        <span class="sb-status">ROADMAP</span>
+        <span class="sb-center">kleidi.beezy.dev/roadmap :: v2.0 GA &rarr; v2.1 &rarr; v2.2 &rarr; v2.3+</span>
+        <span class="sb-encoding">UTF-8</span>
+        <span class="sb-license">Apache-2.0 &middot; WCAG-AA</span>
+      </div>
+      <div class="term-cursor-line" aria-hidden="true">
+        <span>&gt;</span><span class="term-cursor"></span>
+      </div>
+    </footer>
+  </div>
+
+  <script src="../assets/site.js" defer></script>
+</body>
+
+</html>
