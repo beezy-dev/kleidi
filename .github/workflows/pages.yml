@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Validate kleidi.beezy.dev docs site
         run: python3 site/test_site.py
@@ -37,7 +37,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: src
 
