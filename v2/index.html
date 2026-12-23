@@ -92,14 +92,14 @@
               Kleidi <code>v2.0.0</code> decouples cryptographic providers behind <code>core.Provider</code>, elevates pure-Go <strong>TPM 2.0</strong> to a first-class primary backend, introduces native Linux <code>systemd</code> packages and standalone CLI/gRPC host encryption (<code>kleidi.crypto.v1</code>), and hardens all OCI containers to non-root <code>65532:65532</code> distroless/minimal runtimes.
             </p>
             <ul class="docs-list">
-              <li><strong>Unified gRPC Server (<code>-mode=kmsv2|standalone|both</code>):</strong> Serves Kubernetes KMSv2 (<code>k8s.io/kms v0.37.4</code>) and/or <code>kleidi.crypto.v1.CryptoService</code> over Unix socket with validated permissions (<code>0600</code> default, <code>0660</code> optional).</li>
+              <li><strong>Unified gRPC Server (<code>-mode=kmsv2|standalone|both</code>):</strong> Serves Kubernetes KMSv2 (<code>k8s.io/kms v0.38.0</code>) and/or <code>kleidi.crypto.v1.CryptoService</code> over Unix socket with validated permissions (<code>0600</code> default, <code>0660</code> optional).</li>
               <li><strong>Observability &amp; Resilience:</strong> Optional <code>-metrics-addr=127.0.0.1:9090</code> exposes Prometheus <code>/metrics</code> and live provider-backed <code>/healthz</code>; OpenTelemetry <code>otelgrpc</code> propagates W3C Trace Context with optional OTLP gRPC/HTTP export (<code>-otlp-endpoint</code>, <code>-otlp-protocol=grpc|http</code>, <code>-otlp-insecure</code>, or <code>OTEL_EXPORTER_OTLP_*</code>); non-fatal <code>Status()</code>, a 10s socket watchdog, and <code>systemd</code> <code>sd_notify</code> (<code>READY=1</code> / <code>STOPPING=1</code>).</li>
               <li><strong>OCI Images (Non-Root <code>65532:65532</code>):</strong> <code>ghcr.io/beezy-dev/kleidi-kms-plugin:pure-v2.0.0</code> (~21 MB distroless for <code>tpm2</code> and <code>hvault</code>) and <code>:hsm-v2.0.0</code> + <code>kleidi-kms-init:hsm-v2.0.0</code> for <code>softhsm</code>.</li>
             </ul>
 
             <figure class="arch-figure">
               <img src="../images/arch-v2-overview.svg?v=2" alt="Kleidi v2.0 runtime architecture diagram connecting kube-apiserver and standalone Linux CLI over a Unix socket to core.Provider and TPM 2.0, Vault, and SoftHSM backends" width="1040" height="550" loading="lazy">
-              <figcaption><strong>Figure 1 — Unified Runtime &amp; Provider Architecture:</strong> Both Kubernetes KMSv2 (<code>k8s.io/kms v0.37.4</code>) and standalone Linux encryption (<code>kleidi.crypto.v1</code>) share one hardened Unix socket server, observability stack, and <code>core.Provider</code> abstraction.</figcaption>
+              <figcaption><strong>Figure 1 — Unified Runtime &amp; Provider Architecture:</strong> Both Kubernetes KMSv2 (<code>k8s.io/kms v0.38.0</code>) and standalone Linux encryption (<code>kleidi.crypto.v1</code>) share one hardened Unix socket server, observability stack, and <code>core.Provider</code> abstraction.</figcaption>
             </figure>
 
             <figure class="arch-figure">
@@ -294,7 +294,7 @@ KLEIDI_TPM_AUTH=my-passphrase kleidi-kms-plugin encrypt -provider=tpm2 -configfi
           <section id="kubernetes" class="lip-section">
             <div class="lip-sec-head">
               <h2>5. Kubernetes KMSv2 Deployment (Helm &amp; Kustomize)</h2>
-              <span class="lip-sec-tag">k8s.io/kms v0.37.4 (v1.29–v1.37+)</span>
+              <span class="lip-sec-tag">k8s.io/kms v0.38.0 (v1.29–v1.37+)</span>
             </div>
             <p>
               Deploy as a cold-boot <strong>Static Pod</strong> (recommended for self-hosted control planes; zero dependency on <code>kube-apiserver</code> at boot) or as a control-plane <strong>DaemonSet</strong> via Helm v3 (<code>oci://ghcr.io/beezy-dev/charts/kleidi</code>) or Kustomize v5 overlays (<code>deploy/kustomize/</code>).
@@ -468,7 +468,7 @@ resources:
                 <details class="notice-details">
                   <summary>License summary for v2.x compiled dependencies</summary>
                   <p>
-                    Includes Apache-2.0 (<code>go-tpm</code>, <code>k8s.io/kms</code>, <code>grpc</code>, <code>prometheus</code>, <code>opentelemetry</code>), MIT (<code>crypto11</code>, <code>zap</code>), BSD-2/3-Clause (<code>golang.org/x/*</code>, <code>protobuf</code>, <code>pkcs11</code>), and MPL-2.0 (<code>hashicorp/vault/api</code>).
+                    Includes Apache-2.0 (<code>go-tpm</code>, <code>k8s.io/kms</code>, <code>grpc</code>, <code>prometheus</code>, <code>opentelemetry</code>), MIT (<code>crypto11</code>, <code>zap</code>), BSD-2/3-Clause (<code>golang.org/x/*</code>, <code>protobuf</code>, <code>pkcs11</code>), MPL-2.0 (<code>hashicorp/vault/api</code>), and a temporary BSL-1.1 exception (<code>hashicorp/vault/api/auth/cert</code>, tracked for local replacement). Enforced by <code>make notice-check</code>.
                   </p>
                 </details>
               </article>
