@@ -1,6 +1,6 @@
 # Deploying Kleidi on Kubernetes (`v2.0`)
 
-Kleidi supports KMSv2 (`k8s.io/kms` `v0.37.4`) for Kubernetes `v1.29+` (verified through `v1.37.0`) and ships three declarative deployment options:
+Kleidi supports KMSv2 (`k8s.io/kms` `v0.38.0`) for Kubernetes `v1.29+` (verified through `v1.37.0`) and ships three declarative deployment options:
 
 1. **Helm v3 chart:** [deploy/charts/kleidi/](../deploy/charts/kleidi/)
 2. **Kustomize v5 base & overlays:** [deploy/kustomize/](../deploy/kustomize/)

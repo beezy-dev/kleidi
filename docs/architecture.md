@@ -18,7 +18,7 @@ The code provides the following:
 | :--- | :--- | :--- |
 | Go Toolchain | `1.27.5` | Language runtime, standard library, and `CGO_ENABLED=0` static builds |
 | Go Module Path | `github.com/beezy-dev/kleidi/v2` | Kleidi v2 module root |
-| Kubernetes KMS | `k8s.io/kms` `v0.37.4` | KMSv2 gRPC service & protobuf API |
+| Kubernetes KMS | `k8s.io/kms` `v0.38.0` | KMSv2 gRPC service & protobuf API |
 | Standalone gRPC | `google.golang.org/grpc` `v1.86.0` | `kleidi.crypto.v1.CryptoService` & KMSv2 Unix socket server |
 | TPM 2.0 | `github.com/google/go-tpm` `v0.9.8` | Hardware `/dev/tpmrm0` & `swtpm` primary provider (`CGO_ENABLED=0`) |
 | PKCS#11 / HSM | `github.com/eclipse-keypont/crypto11` `v1.6.8` (migrated from `ThalesIgnite/crypto11`) | PKCS#11 AEAD encryption/decryption (CGO build) |

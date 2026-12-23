@@ -1,6 +1,6 @@
 # Kleidi `v2.0` — KMSv2 & Standalone Host Encryption Provider
 
-**Zero-trust envelope encryption for Kubernetes (`k8s.io/kms v0.37.4`) and standalone Linux hosts (`kleidi.crypto.v1`) backed by pure-Go TPM 2.0, HashiCorp Vault Transit, or SoftHSM / PKCS#11.**
+**Zero-trust envelope encryption for Kubernetes (`k8s.io/kms v0.38.0`) and standalone Linux hosts (`kleidi.crypto.v1`) backed by pure-Go TPM 2.0, HashiCorp Vault Transit, or SoftHSM / PKCS#11.**
 
 > **Online Documentation & Signed Linux Repositories:** [https://kleidi.beezy.dev](https://kleidi.beezy.dev)  
 > [v2.x Docs](https://kleidi.beezy.dev/v2/) · [v1.x Docs (Maintenance)](https://kleidi.beezy.dev/v1/) · [Roadmap](https://kleidi.beezy.dev/roadmap/) · [APT & DNF Packages](https://kleidi.beezy.dev/packages/) · [v2.x Changelog & Notice](https://kleidi.beezy.dev/v2/#changelog)
@@ -124,9 +124,11 @@ See [docs/standalone.md](docs/standalone.md).
 
 - Static checks: `make vet` (`go vet ./...`)
 - Static security scan: `make gosec` (`gosec ./...`)
+- Reachability vulnerability scan: `make vulncheck` (`govulncheck` for pure-Go and CGO)
 - Unit tests (with race detector): `make test` (`go test -race -v ./...`)
+- Script unit tests: `make test-scripts` (`scripts/test_notice_gen.py`)
 - Vulnerability scan: `make scan` (`grype dir:.`)
-- Third-party notice verification: `make notice-check` ([NOTICE](NOTICE) · [LICENSE](LICENSE))
+- Third-party notice & license gate: `make notice-check` ([NOTICE](NOTICE) · [site/v2/NOTICE.txt](site/v2/NOTICE.txt) · [LICENSE](LICENSE))
 - Pure-Go build (`tpm2` + `hvault`): `CGO_ENABLED=0 go build -trimpath -o kleidi-kms-plugin ./cmd/kleidi`
 - Full CGO build (adds `softhsm` / PKCS#11): `CGO_ENABLED=1 go build -trimpath -o kleidi-kms-plugin ./cmd/kleidi`
 - Linux packages (`.deb` / `.rpm` / `.tar.gz`): `make pkg` (`scripts/build-packages.sh`)
@@ -157,6 +159,7 @@ See the full forward-looking plan at **[https://kleidi.beezy.dev/roadmap/](https
 - **Code of Conduct:** [docs/code_of_conduct.md](docs/code_of_conduct.md)
 - **Contributing:** [docs/contributing.md](docs/contributing.md)
 - **Security Policy:** [docs/security.md](docs/security.md)
+- **Dependency Posture & License Audit:** [docs/dependency-posture.md](docs/dependency-posture.md)
 - **License:** Apache-2.0 ([LICENSE](LICENSE) · [NOTICE](NOTICE))
 
 ---
