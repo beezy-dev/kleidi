@@ -95,7 +95,7 @@ This audit evaluates Kleidi `v2.0` against `k8s.io/kms@v0.37.4/apis/v2/api.proto
    - `k8s.io/kms/pkg/service.GRPCService.ListenAndServe()` creates the Unix socket with default umask, potentially exposing the socket on hostPath `/tmp/kleidi` to unprivileged host processes.
    - *Fix:* Create parent directory with `0700` (or `0750`), apply `os.Chmod(addr, 0600)` (configurable `-socket-mode` e.g. `0600` or `0660` for group-based access in systemd), and consider migrating default socket directory to `/run/kleidi/` (with `/tmp/kleidi` preserved for backwards compatibility).
 
-6. **Unresolved Static Analysis Findings ([results.sarif](results.sarif))**
+6. **Unresolved Static Analysis Findings (`results.sarif`, historical report removed from git)**
    - `G407` (High) in [internal/providers/pkcs11.go](internal/providers/pkcs11.go#L70): `gosec` flags `s.aead.Seal(result[nonceSize:nonceSize], result[:nonceSize], ...)` as a false-positive hardcoded nonce pattern. Refactoring to a clean `nonce := make([]byte, nonceSize)` + `s.aead.Seal(nonce, nonce, plaintext, ...)` eliminates the `G407` finding cleanly while remaining idiomatic.
    - `G304` (Medium) in [internal/providers/hvault.go](internal/providers/hvault.go#L55): clean/validate config file path (`filepath.Clean`, `os.Stat` regular-file check) and keep `gosec` clean in CI.
 

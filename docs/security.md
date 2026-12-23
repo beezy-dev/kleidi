@@ -34,12 +34,14 @@ If we verify a reported security vulnerability, our policy is:
 
 ## Vulnerability Scanning & Dependency Baseline
 
-The repository is built on Go `1.27.5` and verified with [Grype](https://github.com/anchore/grype) and [gosec](https://github.com/securego/gosec):
+The repository is built on Go `1.27.5` and verified with [Grype](https://github.com/anchore/grype), [gosec](https://github.com/securego/gosec), and [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck):
 
+- Reachability vulnerability scan: `make vulncheck` (`go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...` for both `CGO_ENABLED=0` pure-Go and `CGO_ENABLED=1` CGO builds; runs on PRs, pushes, and a weekly Monday schedule in CI)
 - Source and module scan: `grype dir:.` (`make scan`)
 - Compiled binary scan: `grype file:<path-to-kleidi-kms-plugin>` (both `CGO_ENABLED=0` pure-Go and `CGO_ENABLED=1` binaries)
 - Container image scan: `grype docker-archive:<image.tar> --only-fixed --fail-on high` (0 Critical/High fixed CVEs; all runtime images execute as non-root `65532:65532`)
 - Static security analysis: `make gosec` (`go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 ./...`, 0 issues)
-- Automated CI checks: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs `go vet`, `gosec`, `go test -race`, pure-Go & CGO builds, `systemd` `.deb` verification, hardened container builds, SBOM generation, and Grype scans on pushes and pull requests
+- License policy gate: `make notice-check` (`./scripts/generate-notice.sh --check` via `scripts/notice_gen.py`, enforcing allowed SPDX licenses `Apache-2.0`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC` with explicit audited exceptions for Vault SDK `MPL-2.0` modules and `BSL-1.1` `github.com/hashicorp/vault/api/auth/cert`, and keeping `NOTICE` / `site/v2/NOTICE.txt` in sync)
+- Automated CI checks: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs `govulncheck` (pure-Go & CGO, plus weekly schedule), `go vet`, `gosec`, `notice-check`, script unit tests, `go test -race`, pure-Go & CGO builds, `systemd` `.deb` verification, hardened container builds, SBOM generation, and Grype scans on pushes and pull requests
 
-All direct and transitive Go module dependencies are maintained at patched versions with zero known CVEs reported by Grype on the repository and compiled binary.
+All direct and transitive Go module dependencies are maintained at patched versions with zero known CVEs reported by Grype and zero reachable vulnerabilities reported by `govulncheck`.
