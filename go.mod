@@ -19,7 +19,7 @@ require (
 	go.uber.org/zap v1.28.0
 	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
-	k8s.io/kms v0.37.4
+	k8s.io/kms v0.38.0
 )
 
 require (

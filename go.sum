@@ -145,5 +145,5 @@ google.golang.org/grpc v1.86.0 h1:6fjQ2dP70r1tBE0hu+9JwTqJQFM4DtwWP/nh21yt97k=
 google.golang.org/grpc v1.86.0/go.mod h1:f7bX1I6BdLwkqJASE3AYJxCO7OojoaPuneadNRZujxg=
 google.golang.org/protobuf v1.36.12 h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fwxc=
 google.golang.org/protobuf v1.36.12/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=
-k8s.io/kms v0.37.4 h1:wFa+hrG+OAVMfZXY0kWpwK07j1GQxMZ3R79+y/BFfOc=
-k8s.io/kms v0.37.4/go.mod h1:3f3FHk0/2T7E5QGoqsgcMipG0mGwC3atLmOElbILKt4=
+k8s.io/kms v0.38.0 h1:y8kbf+tZqlYcsUm9zfIrL8eWYjbIPbokLNdKbLEHfYI=
+k8s.io/kms v0.38.0/go.mod h1:FuEuqlXz7jpuZsvu/ILfT1ROGNvhh7M3/zM9ZRsMkaA=
