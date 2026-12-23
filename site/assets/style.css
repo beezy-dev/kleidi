@@ -1146,3 +1146,122 @@ code {
     box-shadow: none;
   }
 }
+
+/* Architecture SVG Figures */
+.arch-figure {
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  padding: 0.75rem;
+  margin-block: 1rem 1.25rem;
+}
+
+.arch-figure img {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  border-radius: 0.25rem;
+}
+
+.arch-figure figcaption {
+  margin-block-start: 0.65rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  border-top: 1px dashed var(--border);
+  padding-block-start: 0.5rem;
+}
+
+/* Changelog & Roadmap Cards */
+.changelog-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 0.9rem;
+  margin-block: 0.9rem 1.25rem;
+}
+
+.changelog-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--purple);
+  border-radius: 0.35rem;
+  padding: 1rem 1.1rem;
+  min-inline-size: 0;
+}
+
+.changelog-card--new { border-top-color: var(--mint); }
+.changelog-card--limit { border-top-color: var(--amber); }
+.changelog-card--bugs { border-top-color: var(--pink); }
+.changelog-card--notice { border-top-color: var(--purple); }
+
+.changelog-card h3 {
+  margin-block: 0 0.55rem;
+  font-size: 0.9rem;
+  color: var(--text-main);
+}
+
+.changelog-card ul {
+  padding-inline-start: 1.1rem;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.changelog-card li,
+.changelog-card p {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.notice-details {
+  margin-block-start: 0.65rem;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  padding: 0.55rem 0.75rem;
+}
+
+.notice-details summary {
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--purple-soft);
+}
+
+.notice-details p {
+  margin-block: 0.5rem 0;
+}
+
+.roadmap-phase {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--purple);
+  border-radius: 0.35rem;
+  padding: 1.05rem 1.2rem;
+  margin-block-end: 1rem;
+}
+
+.roadmap-phase--active { border-left-color: var(--mint); }
+.roadmap-phase--next { border-left-color: var(--amber); }
+.roadmap-phase--future { border-left-color: var(--pink); }
+
+.roadmap-phase-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-block-end: 0.6rem;
+}
+
+.roadmap-phase-head h2 {
+  font-size: 1.05rem;
+  margin: 0;
+}
+
+@media (forced-colors: active) {
+  .arch-figure,
+  .changelog-card,
+  .roadmap-phase,
+  .notice-details {
+    border-color: CanvasText;
+  }
+}
