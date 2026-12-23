@@ -110,7 +110,7 @@ class _PageParser(HTMLParser):
     def _record_ref(self, ref):
         if not ref or ref.startswith(("#", "http://", "https://", "mailto:")):
             return
-        self.local_refs.append(ref.split("#", 1)[0])
+        self.local_refs.append(ref.split("#", 1)[0].split("?", 1)[0])
 
 
 class TestKleidiDocsSite(unittest.TestCase):
@@ -215,6 +215,9 @@ class TestKleidiDocsSite(unittest.TestCase):
             "prefers-reduced-motion",
             "pointer: coarse",
             "@container (width < 560px)",
+            "max-inline-size: min(100%, 106rem)",
+            "overflow: clip",
+            ".arch-figure img",
         ]:
             self.assertIn(token, css, f"style.css missing {token}")
 
